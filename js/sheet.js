@@ -1,14 +1,19 @@
-/* 스프레드시트: 직접 구현한 수식 엔진(eval 미사용) + 그리드 UI */
+/* 스프레드시트: 수식 엔진(eval 미사용) + 서식 + 실행 취소 + 행/열 편집 + 이미지 */
 (function () {
-  const COLS = 26, ROWS = 100;
-  const cn = (i) => String.fromCharCode(65 + i);
-  const refOf = (c, r) => cn(c) + (r + 1);
+  const MAXC = 200, MAXR = 2000;
+  const colName = (i) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));
+  const refOf = (c, r) => colName(c) + (r + 1);
+  const colIdx = (s) => (s.length === 1 ? s.charCodeAt(0) - 65 : (s.charCodeAt(0) - 64) * 26 + s.charCodeAt(1) - 65);
   function parseRef(s) {
-    const m = /^\$?([A-Z])\$?(\d+)$/.exec(s);
+    const m = /^\$?([A-Z]{1,2})\$?(\d+)$/.exec(s);
     if (!m) return null;
-    const c = m[1].charCodeAt(0) - 65, r = +m[2] - 1;
-    return r >= 0 && r < ROWS ? { c, r } : null;
+    const c = colIdx(m[1]), r = +m[2] - 1;
+    return c < MAXC && r >= 0 && r < MAXR ? { c, r } : null;
   }
+  /* 날짜: 1899-12-30 기준 일련번호 */
+  const D0 = Date.UTC(1899, 11, 30);
+  const serial = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - D0) / 864e5);
+  const dateOf = (n) => new Date(D0 + Math.floor(n) * 864e5);
 
   /* ---------- 토크나이저 / 파서 ---------- */
   function tokenize(s) {
@@ -17,6 +22,7 @@
       const ch = s[i];
       if (/\s/.test(ch)) { i++; continue; }
       const rest = s.slice(i); let m;
+      if (rest.startsWith('#REF!')) { t.push({ t: 'err', v: '#REF!' }); i += 5; continue; }
       if ((m = /^(\d+(\.\d+)?|\.\d+)/.exec(rest))) { t.push({ t: 'num', v: parseFloat(m[0]) }); i += m[0].length; continue; }
       if (ch === '"') {
         let j = i + 1, str = '';
@@ -24,11 +30,11 @@
         if (j >= s.length) throw '#ERR!';
         t.push({ t: 'str', v: str }); i = j + 1; continue;
       }
-      if ((m = /^\$?[A-Za-z]\$?\d+(?![A-Za-z0-9_(])/.exec(rest))) { t.push({ t: 'ref', v: m[0].toUpperCase() }); i += m[0].length; continue; }
+      if ((m = /^\$?[A-Za-z]{1,2}\$?\d+(?![A-Za-z0-9_(])/.exec(rest))) { t.push({ t: 'ref', v: m[0].toUpperCase() }); i += m[0].length; continue; }
       if ((m = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest))) { t.push({ t: 'id', v: m[0].toUpperCase() }); i += m[0].length; continue; }
       const two = s.substr(i, 2);
       if (['<=', '>=', '<>'].includes(two)) { t.push({ t: 'op', v: two }); i += 2; continue; }
-      if ('+-*/^&=<>(),:%'.includes(ch)) { t.push({ t: 'op', v: ch }); i++; continue; }
+      if ('+-*/^&=<>(),:%;'.includes(ch)) { t.push({ t: 'op', v: ch === ';' ? ',' : ch }); i++; continue; }
       throw '#ERR!';
     }
     return t;
@@ -48,30 +54,119 @@
   const flat = (args) => args.flatMap((a) => (Array.isArray(a) ? a : [a]));
   const nums = (args) => flat(args).filter((v) => typeof v === 'number');
   const truthy = (v) => { v = sc(v); return typeof v === 'string' ? v !== '' && v.toUpperCase() !== 'FALSE' : !!v; };
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const rnd = (n, d, f) => { const p = 10 ** d; return f(n * p) / p; };
+  const roundHalf = (x) => Math.sign(x) * Math.round(Math.abs(x) + Number.EPSILON);
 
+  function crit(c) {
+    c = sc(c);
+    if (typeof c === 'number') return (v) => (typeof v === 'number' ? v === c : String(v).toLowerCase() === String(c));
+    const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/.exec(String(c)), op = m[1] || '=', rhs = m[2];
+    const n = rhs.trim() !== '' && !isNaN(Number(rhs)) ? Number(rhs) : null;
+    const re = /[*?]/.test(rhs) ? new RegExp('^' + rhs.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i') : null;
+    return (v) => {
+      if (n !== null) {
+        if (typeof v !== 'number') return op === '<>';
+        return { '=': v === n, '<>': v !== n, '<': v < n, '>': v > n, '<=': v <= n, '>=': v >= n }[op];
+      }
+      const s = String(v ?? ''), eq = re ? re.test(s) : s.toLowerCase() === rhs.toLowerCase();
+      return op === '=' ? eq : op === '<>' ? !eq : false;
+    };
+  }
+  function textFmt(v, f) {
+    f = str(f);
+    if (/[ymd]/i.test(f) && !/[0#]/.test(f)) {
+      const d = dateOf(num(v));
+      return f.replace(/yyyy|yy|mm|dd|m|d/gi, (t) => ({ yyyy: d.getUTCFullYear(), yy: String(d.getUTCFullYear()).slice(2), mm: App.pad(d.getUTCMonth() + 1), dd: App.pad(d.getUTCDate()), m: d.getUTCMonth() + 1, d: d.getUTCDate() }[t.toLowerCase()]));
+    }
+    const pct = f.includes('%'), dec = (f.split('.')[1] || '').replace(/[^0#]/g, '').length;
+    return (num(v) * (pct ? 100 : 1)).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: f.includes(',') }) + (pct ? '%' : '');
+  }
+  const need = (a, n) => { if (a.length < n) throw '#ERR!'; };
   const FN = {
-    SUM: (a) => nums(a).reduce((x, y) => x + y, 0),
-    AVERAGE: (a) => { const n = nums(a); if (!n.length) throw '#DIV/0!'; return n.reduce((x, y) => x + y, 0) / n.length; },
+    SUM: (a) => sum(nums(a)),
+    AVERAGE: (a) => { const n = nums(a); if (!n.length) throw '#DIV/0!'; return sum(n) / n.length; },
     MIN: (a) => { const n = nums(a); return n.length ? Math.min(...n) : 0; },
     MAX: (a) => { const n = nums(a); return n.length ? Math.max(...n) : 0; },
     COUNT: (a) => nums(a).length,
     COUNTA: (a) => flat(a).filter((v) => v !== '').length,
-    ROUND: (a) => { const p = 10 ** (a[1] === undefined ? 0 : num(a[1])); return Math.round((num(a[0]) + Number.EPSILON) * p) / p; },
-    ABS: (a) => Math.abs(num(a[0])),
-    INT: (a) => Math.floor(num(a[0])),
+    COUNTBLANK: (a) => flat(a).filter((v) => v === '').length,
+    PRODUCT: (a) => nums(a).reduce((x, y) => x * y, 1),
+    SUMPRODUCT: (a) => { const L = a[0].length; return Array.from({ length: L }, (_, i) => a.reduce((p, r) => p * (typeof r[i] === 'number' ? r[i] : 0), 1)).reduce((x, y) => x + y, 0); },
+    MEDIAN: (a) => { const n = nums(a).sort((x, y) => x - y); if (!n.length) throw '#NUM!'; const h = n.length >> 1; return n.length % 2 ? n[h] : (n[h - 1] + n[h]) / 2; },
+    LARGE: (a) => { const n = nums([a[0]]).sort((x, y) => y - x), k = num(a[1]); if (k < 1 || k > n.length) throw '#NUM!'; return n[k - 1]; },
+    SMALL: (a) => { const n = nums([a[0]]).sort((x, y) => x - y), k = num(a[1]); if (k < 1 || k > n.length) throw '#NUM!'; return n[k - 1]; },
+    STDEV: (a) => { const n = nums(a); if (n.length < 2) throw '#DIV/0!'; const m = sum(n) / n.length; return Math.sqrt(sum(n.map((x) => (x - m) ** 2)) / (n.length - 1)); },
+    ROUND: (a) => rnd(num(a[0]), a[1] === undefined ? 0 : num(a[1]), roundHalf),
+    ROUNDUP: (a) => rnd(num(a[0]), a[1] === undefined ? 0 : num(a[1]), (x) => Math.sign(x) * Math.ceil(Math.abs(x) - 1e-12)),
+    ROUNDDOWN: (a) => rnd(num(a[0]), a[1] === undefined ? 0 : num(a[1]), Math.trunc),
+    TRUNC: (a) => rnd(num(a[0]), a[1] === undefined ? 0 : num(a[1]), Math.trunc),
+    CEILING: (a) => { const s = num(a[1] ?? 1); return s ? Math.ceil(num(a[0]) / s) * s : 0; },
+    FLOOR: (a) => { const s = num(a[1] ?? 1); return s ? Math.floor(num(a[0]) / s) * s : 0; },
+    ABS: (a) => Math.abs(num(a[0])), INT: (a) => Math.floor(num(a[0])), SIGN: (a) => Math.sign(num(a[0])),
     SQRT: (a) => { const n = num(a[0]); if (n < 0) throw '#NUM!'; return Math.sqrt(n); },
-    POWER: (a) => num(a[0]) ** num(a[1]),
+    POWER: (a) => num(a[0]) ** num(a[1]), EXP: (a) => Math.exp(num(a[0])),
+    LN: (a) => { const n = num(a[0]); if (n <= 0) throw '#NUM!'; return Math.log(n); },
+    LOG: (a) => { const n = num(a[0]); if (n <= 0) throw '#NUM!'; return Math.log(n) / Math.log(a[1] === undefined ? 10 : num(a[1])); },
+    LOG10: (a) => { const n = num(a[0]); if (n <= 0) throw '#NUM!'; return Math.log10(n); },
+    PI: () => Math.PI, RAND: () => Math.random(),
+    RANDBETWEEN: (a) => { const lo = Math.ceil(num(a[0])), hi = Math.floor(num(a[1])); return lo + Math.floor(Math.random() * (hi - lo + 1)); },
     MOD: (a) => { const d = num(a[1]); if (!d) throw '#DIV/0!'; const n = num(a[0]); return n - d * Math.floor(n / d); },
+    NOT: (a) => !truthy(a[0]), AND: (a) => flat(a).every(truthy), OR: (a) => flat(a).some(truthy),
+    ISNUMBER: (a) => typeof sc(a[0]) === 'number', ISTEXT: (a) => typeof sc(a[0]) === 'string' && sc(a[0]) !== '', ISBLANK: (a) => sc(a[0]) === '',
     CONCAT: (a) => flat(a).map(str).join(''),
-    LEN: (a) => str(a[0]).length,
-    UPPER: (a) => str(a[0]).toUpperCase(),
-    LOWER: (a) => str(a[0]).toLowerCase(),
-    NOT: (a) => !truthy(a[0]),
-    AND: (a) => flat(a).every(truthy),
-    OR: (a) => flat(a).some(truthy),
-    TODAY: () => App.today(),
+    TEXTJOIN: (a) => flat(a.slice(2)).filter((v) => !truthy(a[1]) || v !== '').map(str).join(str(a[0])),
+    LEN: (a) => str(a[0]).length, UPPER: (a) => str(a[0]).toUpperCase(), LOWER: (a) => str(a[0]).toLowerCase(),
+    PROPER: (a) => str(a[0]).toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase()),
+    TRIM: (a) => str(a[0]).trim().replace(/\s+/g, ' '),
+    LEFT: (a) => str(a[0]).slice(0, a[1] === undefined ? 1 : num(a[1])),
+    RIGHT: (a) => { const s = str(a[0]), n = a[1] === undefined ? 1 : num(a[1]); return n ? s.slice(-n) : ''; },
+    MID: (a) => str(a[0]).substr(num(a[1]) - 1, num(a[2])),
+    FIND: (a) => { const i = str(a[1]).indexOf(str(a[0]), a[2] === undefined ? 0 : num(a[2]) - 1); if (i < 0) throw '#VALUE!'; return i + 1; },
+    SEARCH: (a) => { const i = str(a[1]).toLowerCase().indexOf(str(a[0]).toLowerCase(), a[2] === undefined ? 0 : num(a[2]) - 1); if (i < 0) throw '#VALUE!'; return i + 1; },
+    SUBSTITUTE: (a) => str(a[0]).split(str(a[1])).join(str(a[2])),
+    REPT: (a) => str(a[0]).repeat(Math.max(0, num(a[1]))),
+    VALUE: (a) => { const s = str(a[0]).replace(/,/g, '').trim(); if (s === '' || isNaN(Number(s))) throw '#VALUE!'; return Number(s); },
+    TEXT: (a) => textFmt(a[0], a[1]),
+    TODAY: () => { const n = new Date(); return serial(n.getFullYear(), n.getMonth() + 1, n.getDate()); },
+    NOW: () => { const n = new Date(); return serial(n.getFullYear(), n.getMonth() + 1, n.getDate()) + (n.getHours() * 3600 + n.getMinutes() * 60 + n.getSeconds()) / 86400; },
+    DATE: (a) => serial(num(a[0]), num(a[1]), num(a[2])),
+    YEAR: (a) => dateOf(num(a[0])).getUTCFullYear(), MONTH: (a) => dateOf(num(a[0])).getUTCMonth() + 1, DAY: (a) => dateOf(num(a[0])).getUTCDate(),
+    WEEKDAY: (a) => dateOf(num(a[0])).getUTCDay() + 1,
+    SUMIF: (a) => { need(a, 2); const f = crit(a[1]), s = a[2] || a[0]; return sum(a[0].map((v, i) => (f(v) && typeof s[i] === 'number' ? s[i] : 0))); },
+    COUNTIF: (a) => { need(a, 2); const f = crit(a[1]); return flat([a[0]]).filter(f).length; },
+    AVERAGEIF: (a) => { need(a, 2); const f = crit(a[1]), s = a[2] || a[0], x = a[0].map((v, i) => (f(v) ? s[i] : null)).filter((v) => typeof v === 'number'); if (!x.length) throw '#DIV/0!'; return sum(x) / x.length; },
+    MATCH: (a) => {
+      const arr = flat([a[1]]), t = sc(a[0]), mt = a[2] === undefined ? 1 : num(a[2]);
+      const eq = (v) => (typeof v === 'string' && typeof t === 'string' ? v.toLowerCase() === t.toLowerCase() : v === t);
+      if (mt === 0) { const i = arr.findIndex(eq); if (i < 0) throw '#N/A'; return i + 1; }
+      let best = -1; arr.forEach((v, i) => { if (typeof v === typeof t && (mt > 0 ? v <= t : v >= t)) best = i; });
+      if (best < 0) throw '#N/A'; return best + 1;
+    },
+    INDEX: (a) => { const arr = a[0], w = arr.w || arr.length, r = num(a[1]), c = a[2] === undefined ? (arr.h === 1 ? 0 : 1) : num(a[2]); const rr = arr.h === 1 && a[2] === undefined ? 1 : r, cc = arr.h === 1 && a[2] === undefined ? r : c; if (rr < 1 || cc < 1 || cc > w || rr > (arr.h || 1)) throw '#REF!'; return arr[(rr - 1) * w + cc - 1]; },
+    VLOOKUP: (a) => {
+      need(a, 3); const t = sc(a[0]), arr = a[1], w = arr.w || 1, h = arr.h || arr.length, col = num(a[2]), exact = a[3] !== undefined && !truthy(a[3]);
+      if (col < 1 || col > w) throw '#REF!';
+      let row = -1;
+      for (let r = 0; r < h; r++) { const v = arr[r * w]; if (typeof v === 'string' && typeof t === 'string' ? v.toLowerCase() === t.toLowerCase() : v === t) { row = r; break; } if (!exact && typeof v === typeof t && v <= t) row = r; }
+      if (row < 0) throw '#N/A'; return arr[row * w + col - 1];
+    },
+    HLOOKUP: (a) => {
+      need(a, 3); const t = sc(a[0]), arr = a[1], w = arr.w || arr.length, row = num(a[2]), exact = a[3] !== undefined && !truthy(a[3]);
+      if (row < 1 || row > (arr.h || 1)) throw '#REF!';
+      let cc = -1;
+      for (let c = 0; c < w; c++) { const v = arr[c]; if (v === t || (typeof v === 'string' && typeof t === 'string' && v.toLowerCase() === t.toLowerCase())) { cc = c; break; } if (!exact && typeof v === typeof t && v <= t) cc = c; }
+      if (cc < 0) throw '#N/A'; return arr[(row - 1) * w + cc];
+    },
   };
   FN.AVG = FN.AVERAGE; FN.CONCATENATE = FN.CONCAT;
+  const FN_GROUPS = {
+    '수학': 'SUM AVERAGE MIN MAX COUNT COUNTA COUNTBLANK PRODUCT SUMPRODUCT MEDIAN LARGE SMALL STDEV ROUND ROUNDUP ROUNDDOWN CEILING FLOOR ABS INT MOD POWER SQRT EXP LN LOG10 PI RAND RANDBETWEEN',
+    '조건': 'IF IFERROR AND OR NOT SUMIF COUNTIF AVERAGEIF ISNUMBER ISTEXT ISBLANK ISERROR',
+    '찾기': 'VLOOKUP HLOOKUP INDEX MATCH',
+    '텍스트': 'CONCAT TEXTJOIN LEN LEFT RIGHT MID FIND SEARCH SUBSTITUTE UPPER LOWER PROPER TRIM REPT VALUE TEXT',
+    '날짜': 'TODAY NOW DATE YEAR MONTH DAY WEEKDAY',
+  };
 
   function compile(src) {
     const tk = tokenize(src); let p = 0;
@@ -90,11 +185,7 @@
       }
       return l;
     }
-    function cat() {
-      let l = add();
-      while (isOp('&')) { tk[p++]; const L = l, R = add(); l = (c) => str(L(c)) + str(R(c)); }
-      return l;
-    }
+    function cat() { let l = add(); while (isOp('&')) { tk[p++]; const L = l, R = add(); l = (c) => str(L(c)) + str(R(c)); } return l; }
     function add() {
       let l = mul();
       while (isOp('+', '-')) { const op = tk[p++].v, L = l, R = mul(); l = op === '+' ? (c) => num(L(c)) + num(R(c)) : (c) => num(L(c)) - num(R(c)); }
@@ -108,11 +199,7 @@
       }
       return l;
     }
-    function pow() {
-      let l = unary();
-      while (isOp('^')) { tk[p++]; const L = l, R = unary(); l = (c) => num(L(c)) ** num(R(c)); }
-      return l;
-    }
+    function pow() { let l = unary(); while (isOp('^')) { tk[p++]; const L = l, R = unary(); l = (c) => num(L(c)) ** num(R(c)); } return l; }
     function unary() {
       if (isOp('-')) { tk[p++]; const u = unary(); return (c) => -num(u(c)); }
       if (isOp('+')) { tk[p++]; return unary(); }
@@ -123,13 +210,10 @@
     function primary() {
       const t = tk[p++];
       if (!t) throw '#ERR!';
+      if (t.t === 'err') throw t.v;
       if (t.t === 'num' || t.t === 'str') return () => t.v;
       if (t.t === 'ref') {
-        if (isOp(':')) {
-          tk[p++]; const e = tk[p++];
-          if (!e || e.t !== 'ref') throw '#ERR!';
-          return (c) => c.range(t.v, e.v);
-        }
+        if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(t.v, e.v); }
         return (c) => c.cell(t.v);
       }
       if (t.t === 'id') {
@@ -138,9 +222,9 @@
           if (!isOp(')')) { do { args.push(expr()); } while (isOp(',') && tk[p++]); }
           if (!isOp(')')) throw '#ERR!';
           tk[p++];
-          if (t.v === 'IF') {
-            return (c) => (truthy(args[0](c)) ? (args[1] ? args[1](c) : true) : args[2] ? args[2](c) : false);
-          }
+          if (t.v === 'IF') return (c) => (truthy(args[0](c)) ? (args[1] ? args[1](c) : true) : args[2] ? args[2](c) : false);
+          if (t.v === 'IFERROR') return (c) => { try { const v = args[0](c); return isErr(sc(v)) ? args[1](c) : v; } catch (e) { return args[1] ? args[1](c) : ''; } };
+          if (t.v === 'ISERROR') return (c) => { try { args[0](c); return false; } catch (e) { return true; } };
           const f = FN[t.v]; if (!f) throw '#NAME?';
           return (c) => f(args.map((a) => a(c)));
         }
@@ -155,25 +239,24 @@
     if (p < tk.length) throw '#ERR!';
     return f;
   }
-  const cache = new Map();
+  const ccache = new Map();
   const getCompiled = (src) => {
-    let f = cache.get(src);
-    if (!f) { try { f = compile(src); } catch (e) { const er = typeof e === 'string' ? e : '#ERR!'; f = () => { throw er; }; } cache.set(src, f); }
+    let f = ccache.get(src);
+    if (!f) { try { f = compile(src); } catch (e) { const er = typeof e === 'string' ? e : '#ERR!'; f = () => { throw er; }; } ccache.set(src, f); }
     return f;
   };
   const isErr = (v) => typeof v === 'string' && /^#[A-Z0\/!?]+$/.test(v);
 
-  function engine(cells) {
+  function engine(cells, fmts) {
     const memo = new Map(), stack = new Set();
     const ctx = {
       cell(ref) { const v = val(ref); if (isErr(v)) throw v; return v; },
       range(a, b) {
         const A = parseRef(a.replace(/\$/g, '')), B = parseRef(b.replace(/\$/g, ''));
         if (!A || !B) throw '#REF!';
-        const out = [];
-        for (let r = Math.min(A.r, B.r); r <= Math.max(A.r, B.r); r++)
-          for (let c = Math.min(A.c, B.c); c <= Math.max(A.c, B.c); c++) out.push(ctx.cell(refOf(c, r)));
-        return out;
+        const out = [], c1 = Math.min(A.c, B.c), c2 = Math.max(A.c, B.c), r1 = Math.min(A.r, B.r), r2 = Math.max(A.r, B.r);
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push(ctx.cell(refOf(c, r)));
+        out.w = c2 - c1 + 1; out.h = r2 - r1 + 1; return out;
       },
     };
     function val(ref) {
@@ -187,21 +270,41 @@
         stack.add(ref);
         try { v = sc(getCompiled(raw.slice(1))(ctx)); } catch (e) { v = typeof e === 'string' ? e : '#ERR!'; }
         stack.delete(ref);
-      } else if (String(raw).trim() !== '' && !isNaN(Number(raw))) v = Number(raw);
+      } else if (String(raw).trim() !== '' && !isNaN(Number(raw)) && !(fmts && fmts[ref] && fmts[ref].nf === 'text')) v = Number(raw);
       else v = raw;
       memo.set(ref, v); return v;
     }
     return { val };
   }
-  function fmt(v) {
+  function display(v, f) {
     if (v === '' || v == null) return '';
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-    if (typeof v === 'number') return isFinite(v) ? String(+v.toPrecision(12)) : '#NUM!';
-    return String(v);
+    if (typeof v !== 'number') return String(v);
+    if (!isFinite(v)) return '#NUM!';
+    const nf = (f && f.nf) || 'general', dec = f && f.dec;
+    const loc = (n, d) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    switch (nf) {
+      case 'number': return loc(v, dec ?? 2);
+      case 'currency': return (v < 0 ? '-' : '') + '₩' + loc(Math.abs(v), dec ?? 0);
+      case 'percent': return loc(v * 100, dec ?? 0) + '%';
+      case 'date': { const d = dateOf(v); return `${d.getUTCFullYear()}-${App.pad(d.getUTCMonth() + 1)}-${App.pad(d.getUTCDate())}`; }
+      default: return dec != null ? v.toFixed(dec) : String(+v.toPrecision(12));
+    }
   }
-  App.sheetEngine = { engine, fmt }; // 테스트/재사용용
+  App.sheetEngine = { engine, display, FN_GROUPS };
 
-  /* ---------- CSV ---------- */
+  /* 수식 안의 셀 참조 변환 (채우기/붙여넣기/행·열 삽입 삭제) */
+  function mapRefs(src, fn) {
+    return src.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(/(?<![A-Za-z0-9_$.])(\$?)([A-Za-z]{1,2})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, ca, cl, ra, rw) => {
+      const o = fn(colIdx(cl.toUpperCase()), +rw - 1, !!ca, !!ra);
+      return o ? ca + colName(o.c) + ra + (o.r + 1) : '#REF!';
+    }))).join('');
+  }
+  const shiftFormula = (raw, dc, dr) => (typeof raw === 'string' && raw[0] === '='
+    ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar) => { const nc = ac ? c : c + dc, nr = ar ? r : r + dr; return nc < 0 || nr < 0 || nc >= MAXC || nr >= MAXR ? null : { c: nc, r: nr }; })
+    : raw);
+
+  /* CSV */
   function parseCSV(text) {
     const rows = []; let row = [], cur = '', q = false;
     for (let i = 0; i < text.length; i++) {
@@ -218,151 +321,393 @@
   const csvCell = (s) => (/[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
 
   /* ---------- UI ---------- */
-  const col = App.collection('sheets', () => ({ title: '제목 없는 시트', cells: {} }));
+  const col = App.collection('sheets', () => ({ title: '제목 없는 시트', cells: {}, fmt: {}, colw: {}, images: [], cols: 26, rows: 100 }));
+  const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['text', '텍스트']];
 
   App.views.sheet = {
     label: '스프레드시트', icon: '📊',
     mount(root) {
       App.fileView(root, {
         key: 'sheets', col, icon: '📊',
-        ensure: () => ({ title: '예산 예시', cells: { A1: '항목', B1: '금액', A2: '식비', B2: '300000', A3: '교통', B3: '80000', A4: '합계', B4: '=SUM(B2:B3)', A5: '평균', B5: '=AVERAGE(B2:B3)' } }),
+        ensure: () => ({
+          title: '예산 예시', cols: 26, rows: 100, images: [], colw: { 0: 120 },
+          cells: { A1: '항목', B1: '금액', C1: '비율', A2: '식비', B2: '300000', A3: '교통', B3: '80000', A4: '주거', B4: '700000', A5: '합계', B5: '=SUM(B2:B4)', C2: '=B2/$B$5', C3: '=B3/$B$5', C4: '=B4/$B$5', C5: '=SUM(C2:C4)', A7: '최대 지출', B7: '=INDEX(A2:A4,MATCH(MAX(B2:B4),B2:B4,0))' },
+          fmt: { A1: { b: 1, bg: '#dbeafe' }, B1: { b: 1, bg: '#dbeafe', al: 'right' }, C1: { b: 1, bg: '#dbeafe', al: 'right' }, B2: { nf: 'currency' }, B3: { nf: 'currency' }, B4: { nf: 'currency' }, B5: { nf: 'currency', b: 1 }, A5: { b: 1 }, C2: { nf: 'percent', dec: 1 }, C3: { nf: 'percent', dec: 1 }, C4: { nf: 'percent', dec: 1 }, C5: { nf: 'percent', dec: 1, b: 1 } },
+        }),
         open(main, d, refreshList) {
+          d.cells = d.cells || {}; d.fmt = d.fmt || {}; d.colw = d.colw || {}; d.images = d.images || []; d.cols = d.cols || 26; d.rows = d.rows || 100;
           main.innerHTML = `
             <div class="head"><input class="title-input" placeholder="시트 제목"><div class="grow"></div>
-              <button class="btn" data-a="clear">선택 지우기</button><button class="btn" data-a="imp">CSV 가져오기</button><button class="btn" data-a="exp">CSV 내보내기</button></div>
-            <div class="fxbar"><span class="fx-ref">A1</span><span class="fx-eq">fx</span><div class="fx-val"></div></div>
-            <div class="grid-wrap" tabindex="0"></div>
-            <div class="statusbar"><span class="stat">수식 예: =SUM(A1:A5), =IF(B2>100,"큼","작음"), =A1*B1</span><span class="grow"></span><span class="saved">자동 저장됨</span></div>`;
-          const title = main.querySelector('.title-input'), wrap = main.querySelector('.grid-wrap');
-          const fxRef = main.querySelector('.fx-ref'), fxVal = main.querySelector('.fx-val'), stat = main.querySelector('.stat');
-          title.value = d.title;
-          title.oninput = () => { d.title = title.value; col.touch(d); refreshList(); };
+              <button class="btn" data-a="imp">CSV 가져오기</button><button class="btn" data-a="exp">CSV 내보내기</button></div>
+            <div class="toolbar stb"></div>
+            <div class="fxbar"><span class="fx-ref">A1</span><span class="fx-eq">fx</span><input class="fx-val" spellcheck="false" placeholder="값 또는 =수식"></div>
+            <div class="grid-wrap" tabindex="0"><div class="grid-host"></div><div class="img-layer"></div></div>
+            <div class="statusbar"><span class="stat"></span><span class="grow"></span><span class="hint">Ctrl+Z 실행취소 · Ctrl+D/R 채우기 · 열 경계 드래그로 너비 조절</span></div>`;
+          const $ = (s) => main.querySelector(s);
+          const title = $('.title-input'), wrap = $('.grid-wrap'), host = $('.grid-host'), imgLayer = $('.img-layer'), tb = $('.stb');
+          const fxRef = $('.fx-ref'), fx = $('.fx-val'), stat = $('.stat');
+          title.value = d.title; title.oninput = () => { d.title = title.value; col.touch(d); refreshList(); };
 
-          let h = '<table class="grid"><thead><tr><th class="corner"></th>';
-          for (let c = 0; c < COLS; c++) h += `<th>${cn(c)}</th>`;
-          h += '</tr></thead><tbody>';
-          for (let r = 0; r < ROWS; r++) {
-            h += `<tr><th class="rh">${r + 1}</th>`;
-            for (let c = 0; c < COLS; c++) h += `<td data-c="${c}" data-r="${r}"></td>`;
-            h += '</tr>';
-          }
-          wrap.innerHTML = h + '</tbody></table>';
-          const tbody = wrap.querySelector('tbody');
-          const td = (c, r) => tbody.rows[r].cells[c + 1];
-
+          let a = { c: 0, r: 0 }, b = { c: 0, r: 0 }, editing = false, shown = new Set(), selCells = [], eng = null, tbody, colEls = [];
+          let undo = [], redo = [], clip = null, selImg = null;
           const editor = document.createElement('input'); editor.className = 'cell-editor'; editor.style.display = 'none'; wrap.appendChild(editor);
-          let a = { c: 0, r: 0 }, b = { c: 0, r: 0 }, editing = false, shown = new Set(), selCells = [];
+          const td = (c, r) => tbody.rows[r].cells[c + 1];
+          const rng = () => ({ c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c), r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r) });
+          const eachSel = (fn) => { const g = rng(); for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) fn(c, r, refOf(c, r)); };
 
+          /* --- 그리드 생성 --- */
+          function buildGrid() {
+            const cw = (c) => d.colw[c] || 100;
+            let w = 44, h = '<table class="grid"><colgroup><col style="width:44px">';
+            for (let c = 0; c < d.cols; c++) { w += cw(c); h += `<col style="width:${cw(c)}px">`; }
+            h += '</colgroup><thead><tr><th class="corner" data-all="1"></th>';
+            for (let c = 0; c < d.cols; c++) h += `<th data-col="${c}">${colName(c)}<i class="rz" data-c="${c}"></i></th>`;
+            h += '</tr></thead><tbody>';
+            for (let r = 0; r < d.rows; r++) {
+              h += `<tr><th class="rh" data-row="${r}">${r + 1}</th>`;
+              for (let c = 0; c < d.cols; c++) h += `<td data-c="${c}" data-r="${r}"></td>`;
+              h += '</tr>';
+            }
+            host.innerHTML = h + '</tbody></table>';
+            host.firstChild.style.width = w + 'px';
+            tbody = host.querySelector('tbody'); colEls = [...host.querySelectorAll('col')].slice(1);
+            shown = new Set(); selCells = [];
+          }
+          function paint(ref, p) {
+            const t = td(p.c, p.r), f = d.fmt[ref] || {}, v = eng.val(ref), s = display(v, f);
+            t.textContent = s;
+            let st = '';
+            if (f.b) st += 'font-weight:700;'; if (f.i) st += 'font-style:italic;'; if (f.u) st += 'text-decoration:underline;';
+            if (f.color) st += `color:${f.color};`; if (f.bg) st += `background:${f.bg};`; if (f.al) st += `text-align:${f.al};`;
+            if (f.bd) st += 'box-shadow:inset 0 0 0 1px #333;';
+            t.style.cssText = st;
+            t.className = (typeof v === 'number' ? 'num' : '') + (typeof v === 'string' && isErr(v) ? ' err' : '');
+            if (s !== '' || Object.keys(f).length) shown.add(ref);
+          }
           function recalc() {
-            const eng = engine(d.cells);
-            const refs = new Set([...shown, ...Object.keys(d.cells)]);
-            shown = new Set();
-            refs.forEach((ref) => {
-              const p = parseRef(ref); if (!p) return;
-              const v = eng.val(ref), t = td(p.c, p.r), s = fmt(v);
-              t.textContent = s;
-              t.className = (typeof v === 'number' ? 'num' : '') + (typeof v === 'string' && isErr(v) ? ' err' : '');
-              if (s !== '') shown.add(ref);
-            });
+            eng = engine(d.cells, d.fmt);
+            const refs = new Set([...shown, ...Object.keys(d.cells), ...Object.keys(d.fmt)]);
+            shown = new Set(); selCells = [];
+            refs.forEach((ref) => { const p = parseRef(ref); if (p && p.c < d.cols && p.r < d.rows) paint(ref, p); });
             updateSel();
           }
-          function rng() { return { c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c), r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r) }; }
           function updateSel() {
             selCells.forEach((t) => t.classList.remove('sel', 'active')); selCells = [];
             const g = rng();
             for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const t = td(c, r); t.classList.add('sel'); selCells.push(t); }
-            const t = td(a.c, a.r); t.classList.add('active');
-            const ref = refOf(a.c, a.r);
-            fxRef.textContent = g.c1 === g.c2 && g.r1 === g.r2 ? ref : `${refOf(g.c1, g.r1)}:${refOf(g.c2, g.r2)}`;
-            fxVal.textContent = d.cells[ref] ?? '';
-            // 선택 영역 통계
-            const eng = engine(d.cells), vals = [];
-            for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const v = eng.val(refOf(c, r)); if (typeof v === 'number') vals.push(v); }
-            const n = (g.c2 - g.c1 + 1) * (g.r2 - g.r1 + 1);
-            if (n > 1 && vals.length) { const sum = vals.reduce((x, y) => x + y, 0); stat.textContent = `개수 ${vals.length} · 합계 ${fmt(sum)} · 평균 ${fmt(sum / vals.length)}`; }
-            else stat.textContent = '수식 예: =SUM(A1:A5), =IF(B2>100,"큼","작음"), =A1*B1';
-            const rect = t.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+            td(a.c, a.r).classList.add('active');
+            const ref = refOf(a.c, a.r), one = g.c1 === g.c2 && g.r1 === g.r2;
+            fxRef.textContent = one ? ref : `${refOf(g.c1, g.r1)}:${refOf(g.c2, g.r2)}`;
+            if (document.activeElement !== fx && !editing) fx.value = editText(ref);
+            const vals = []; let n = 0;
+            eachSel((c, r, rf) => { n++; if (n < 5000) { const v = eng.val(rf); if (typeof v === 'number') vals.push(v); } });
+            stat.textContent = n > 1 && vals.length ? `개수 ${vals.length} · 합계 ${display(sum(vals))} · 평균 ${display(sum(vals) / vals.length)} · 최소 ${display(Math.min(...vals))} · 최대 ${display(Math.max(...vals))}` : '수식 예: =SUM(A1:A5)  =IF(B2>100,"큼","작음")  =VLOOKUP(A1,D1:E9,2,0)';
+            syncToolbar();
+            const t = td(a.c, a.r), rect = t.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
             if (rect.bottom > wr.bottom) wrap.scrollTop += rect.bottom - wr.bottom + 4;
             if (rect.top < wr.top + 28) wrap.scrollTop -= wr.top + 28 - rect.top;
             if (rect.right > wr.right) wrap.scrollLeft += rect.right - wr.right + 4;
             if (rect.left < wr.left + 44) wrap.scrollLeft -= wr.left + 44 - rect.left;
           }
-          const setCell = (ref, v) => { if (v === '' || v == null) delete d.cells[ref]; else d.cells[ref] = v; };
-          const changed = () => { col.touch(d); recalc(); };
+          const editText = (ref) => {
+            const raw = d.cells[ref], f = d.fmt[ref] || {};
+            if (raw == null) return '';
+            if (typeof raw === 'string' && raw[0] !== '=' && raw.trim() !== '' && !isNaN(Number(raw))) {
+              if (f.nf === 'date') return display(Number(raw), f);
+              if (f.nf === 'percent') return +(Number(raw) * 100).toPrecision(12) + '%';
+            }
+            return raw;
+          };
+
+          /* --- 변경 / 실행 취소 --- */
+          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows });
+          function mutate(fn) { undo.push(snap()); if (undo.length > 60) undo.shift(); redo = []; fn(); col.touch(d); recalc(); }
+          function restore(s) { Object.assign(d, JSON.parse(s)); buildGrid(); col.touch(d); recalc(); }
+          const doUndo = () => { if (undo.length) { redo.push(snap()); restore(undo.pop()); } };
+          const doRedo = () => { if (redo.length) { undo.push(snap()); restore(redo.pop()); } };
+
+          function setEntry(ref, text) {
+            if (text === '') { delete d.cells[ref]; return; }
+            let t = text; const f = d.fmt[ref] || {}; let patch = null, m;
+            if (t[0] !== '=' && f.nf !== 'text') {
+              const s = t.trim();
+              if ((m = /^(-?\d+(?:\.\d+)?)%$/.exec(s))) { t = String(+(m[1] / 100).toPrecision(12)); patch = { nf: 'percent', dec: (m[1].split('.')[1] || '').length }; }
+              else if ((m = /^₩\s*(-?[\d,]+(?:\.\d+)?)$/.exec(s))) { t = m[1].replace(/,/g, ''); patch = { nf: 'currency' }; }
+              else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) { t = s.replace(/,/g, ''); patch = { nf: 'number', dec: (t.split('.')[1] || '').length }; }
+              else if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s))) { t = String(serial(+m[1], +m[2], +m[3])); patch = { nf: 'date' }; }
+            }
+            d.cells[ref] = t;
+            if (patch && !f.nf) d.fmt[ref] = Object.assign({}, f, patch);
+          }
+          function grow(c, r) {
+            let ch = false;
+            if (r >= d.rows && d.rows < MAXR) { d.rows = Math.min(MAXR, r + 30); ch = true; }
+            if (c >= d.cols && d.cols < MAXC) { d.cols = Math.min(MAXC, c + 6); ch = true; }
+            if (ch) { buildGrid(); col.touch(d); recalc(); }
+          }
           function select(c, r, extend) {
-            c = Math.max(0, Math.min(COLS - 1, c)); r = Math.max(0, Math.min(ROWS - 1, r));
-            if (extend) { b = { c, r }; } else { a = { c, r }; b = { c, r }; }
+            c = Math.max(0, Math.min(MAXC - 1, c)); r = Math.max(0, Math.min(MAXR - 1, r)); grow(c, r);
+            if (extend) b = { c, r }; else { a = { c, r }; b = { c, r }; }
             updateSel();
           }
+
+          /* --- 편집 --- */
           function startEdit(initial) {
             const t = td(a.c, a.r), tr = t.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
             editor.style.display = 'block';
-            editor.style.left = tr.left - wr.left + wrap.scrollLeft + 'px';
-            editor.style.top = tr.top - wr.top + wrap.scrollTop + 'px';
+            editor.style.left = tr.left - wr.left + wrap.scrollLeft + 'px'; editor.style.top = tr.top - wr.top + wrap.scrollTop + 'px';
             editor.style.width = Math.max(tr.width, 120) + 'px'; editor.style.height = tr.height + 'px';
-            editor.value = initial ?? d.cells[refOf(a.c, a.r)] ?? '';
+            editor.value = initial ?? editText(refOf(a.c, a.r));
             editing = true; editor.focus();
             if (initial == null) editor.setSelectionRange(editor.value.length, editor.value.length);
           }
           function endEdit(save) {
             if (!editing) return; editing = false;
             const v = editor.value; editor.style.display = 'none';
-            if (save) { setCell(refOf(a.c, a.r), v); changed(); }
+            const ref = refOf(a.c, a.r);
+            if (save && v !== editText(ref)) mutate(() => setEntry(ref, v));
           }
           editor.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') { e.preventDefault(); endEdit(true); select(a.c, a.r + 1); wrap.focus(); }
             else if (e.key === 'Tab') { e.preventDefault(); endEdit(true); select(a.c + (e.shiftKey ? -1 : 1), a.r); wrap.focus(); }
-            else if (e.key === 'Escape') { endEdit(false); wrap.focus(); }
+            else if (e.key === 'Escape') { endEdit(false); wrap.focus(); updateSel(); }
             e.stopPropagation();
           });
-          editor.addEventListener('input', () => { fxVal.textContent = editor.value; });
+          editor.addEventListener('input', () => { fx.value = editor.value; });
           editor.addEventListener('blur', () => endEdit(true));
-
-          let dragging = false;
-          tbody.addEventListener('mousedown', (e) => {
-            const t = e.target.closest('td'); if (!t) return;
-            select(+t.dataset.c, +t.dataset.r, e.shiftKey); dragging = true;
+          fx.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); const ref = refOf(a.c, a.r), v = fx.value; if (v !== editText(ref)) mutate(() => setEntry(ref, v)); select(a.c, a.r + 1); wrap.focus(); }
+            else if (e.key === 'Escape') { fx.value = editText(refOf(a.c, a.r)); wrap.focus(); }
+            e.stopPropagation();
           });
-          tbody.addEventListener('mouseover', (e) => { const t = e.target.closest('td'); if (dragging && t) select(+t.dataset.c, +t.dataset.r, true); });
-          document.addEventListener('mouseup', () => (dragging = false));
-          tbody.addEventListener('dblclick', (e) => { if (e.target.closest('td')) startEdit(); });
+
+          /* --- 마우스/키보드 --- */
+          let dragging = false;
+          host.addEventListener('mousedown', (e) => {
+            selectImg(null);
+            if (e.target.classList.contains('rz')) return startResize(e);
+            const t = e.target.closest('td,th'); if (!t) return;
+            if (t.tagName === 'TD') { select(+t.dataset.c, +t.dataset.r, e.shiftKey); dragging = true; }
+            else if (t.dataset.col != null) { const c = +t.dataset.col; a = { c, r: 0 }; b = { c, r: d.rows - 1 }; updateSel(); wrap.focus(); }
+            else if (t.dataset.row != null) { const r = +t.dataset.row; a = { c: 0, r }; b = { c: d.cols - 1, r }; updateSel(); wrap.focus(); }
+            else if (t.dataset.all) { a = { c: 0, r: 0 }; b = { c: d.cols - 1, r: d.rows - 1 }; updateSel(); wrap.focus(); }
+          });
+          host.addEventListener('mouseover', (e) => { const t = e.target.closest('td'); if (dragging && t) select(+t.dataset.c, +t.dataset.r, true); });
+          const up = () => (dragging = false); document.addEventListener('mouseup', up);
+          host.addEventListener('dblclick', (e) => { if (e.target.closest('td')) startEdit(); });
+          function startResize(e) {
+            e.preventDefault(); e.stopPropagation();
+            const c = +e.target.dataset.c, x0 = e.clientX, w0 = d.colw[c] || 100, before = snap();
+            const table = host.firstChild, tw0 = parseFloat(table.style.width);
+            const mv = (ev) => { const w = Math.max(30, w0 + ev.clientX - x0); d.colw[c] = w; colEls[c].style.width = w + 'px'; table.style.width = tw0 + (w - w0) + 'px'; };
+            const end = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', end); if ((d.colw[c] || 100) !== w0) { undo.push(before); redo = []; col.touch(d); } };
+            document.addEventListener('mousemove', mv); document.addEventListener('mouseup', end);
+          }
           wrap.addEventListener('keydown', (e) => {
             if (editing) return;
-            const k = e.key, ext = e.shiftKey;
+            const k = e.key, ext = e.shiftKey, mod = e.ctrlKey || e.metaKey;
+            if (selImg && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); d.images = d.images.filter((i) => i !== selImg); selImg = null; col.touch(d); renderImages(); return; }
+            if (mod) {
+              const lk = k.toLowerCase();
+              if (lk === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+              else if (lk === 'y') { e.preventDefault(); doRedo(); }
+              else if (lk === 'b') { e.preventDefault(); toggleFmt('b'); } else if (lk === 'i') { e.preventDefault(); toggleFmt('i'); } else if (lk === 'u') { e.preventDefault(); toggleFmt('u'); }
+              else if (lk === 'd') { e.preventDefault(); fill('down'); } else if (lk === 'r') { e.preventDefault(); fill('right'); }
+              else if (lk === 'a') { e.preventDefault(); a = { c: 0, r: 0 }; b = { c: d.cols - 1, r: d.rows - 1 }; updateSel(); }
+              return;
+            }
             const nav = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[k];
             if (nav) { e.preventDefault(); const base = ext ? b : a; select(base.c + nav[0], base.r + nav[1], ext); }
             else if (k === 'Tab') { e.preventDefault(); select(a.c + (ext ? -1 : 1), a.r); }
-            else if (k === 'Enter' || k === 'F2') { e.preventDefault(); startEdit(); }
+            else if (k === 'Enter') { e.preventDefault(); if (ext) select(a.c, a.r - 1); else startEdit(); }
+            else if (k === 'F2') { e.preventDefault(); startEdit(); }
             else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearSel(); }
-            else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); startEdit(k); }
+            else if (k === 'Home') { e.preventDefault(); select(0, a.r); }
+            else if (k === 'PageDown') { e.preventDefault(); select(a.c, a.r + 20); } else if (k === 'PageUp') { e.preventDefault(); select(a.c, a.r - 20); }
+            else if (k.length === 1 && !e.altKey) { e.preventDefault(); startEdit(k); }
           });
-          function clearSel() { const g = rng(); for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) setCell(refOf(c, r), ''); changed(); }
-          const tsv = () => { const g = rng(), rows = []; for (let r = g.r1; r <= g.r2; r++) { const row = []; for (let c = g.c1; c <= g.c2; c++) row.push(d.cells[refOf(c, r)] ?? ''); rows.push(row.join('\t')); } return rows.join('\n'); };
-          wrap.addEventListener('copy', (e) => { if (editing) return; e.preventDefault(); e.clipboardData.setData('text/plain', tsv()); });
-          wrap.addEventListener('cut', (e) => { if (editing) return; e.preventDefault(); e.clipboardData.setData('text/plain', tsv()); clearSel(); });
-          wrap.addEventListener('paste', (e) => {
-            if (editing) return; e.preventDefault();
-            const rows = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t'));
-            rows.forEach((row, i) => row.forEach((v, j) => { if (a.c + j < COLS && a.r + i < ROWS) setCell(refOf(a.c + j, a.r + i), v); }));
-            changed();
-          });
+          function clearSel() { mutate(() => eachSel((c, r, ref) => delete d.cells[ref])); }
 
-          main.querySelector('[data-a=clear]').onclick = () => { clearSel(); wrap.focus(); };
-          main.querySelector('[data-a=exp]').onclick = () => {
-            const eng = engine(d.cells); let maxC = 0, maxR = 0;
+          /* --- 복사 / 붙여넣기 (수식 참조 자동 이동, 서식 포함) --- */
+          const tsv = () => { const g = rng(), rows = []; for (let r = g.r1; r <= g.r2; r++) { const row = []; for (let c = g.c1; c <= g.c2; c++) row.push(display(eng.val(refOf(c, r)), d.fmt[refOf(c, r)])); rows.push(row.join('\t')); } return rows.join('\n'); };
+          function copySel(e) {
+            const g = rng(), cells = [], fmts = [];
+            for (let r = g.r1; r <= g.r2; r++) { const cr = [], fr = []; for (let c = g.c1; c <= g.c2; c++) { cr.push(d.cells[refOf(c, r)] ?? ''); fr.push(d.fmt[refOf(c, r)] ? { ...d.fmt[refOf(c, r)] } : null); } cells.push(cr); fmts.push(fr); }
+            clip = { text: tsv(), cells, fmts, c: g.c1, r: g.r1 };
+            e.preventDefault(); e.clipboardData.setData('text/plain', clip.text);
+          }
+          wrap.addEventListener('copy', (e) => { if (!editing) copySel(e); });
+          wrap.addEventListener('cut', (e) => { if (!editing) { copySel(e); clearSel(); } });
+          wrap.addEventListener('paste', async (e) => {
+            if (editing) return; e.preventDefault();
+            const img = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'));
+            if (img) { App.readImage(img).then(addImage).catch(() => {}); return; }
+            const text = e.clipboardData.getData('text/plain');
+            mutate(() => {
+              if (clip && clip.text === text) {
+                const dc = a.c - clip.c, dr = a.r - clip.r;
+                clip.cells.forEach((row, i) => row.forEach((raw, j) => {
+                  const c = a.c + j, r = a.r + i; if (c >= MAXC || r >= MAXR) return; grow(c, r);
+                  const ref = refOf(c, r), v = shiftFormula(raw, dc, dr);
+                  if (v === '') delete d.cells[ref]; else d.cells[ref] = v;
+                  if (clip.fmts[i][j]) d.fmt[ref] = { ...clip.fmts[i][j] }; else delete d.fmt[ref];
+                }));
+              } else {
+                text.replace(/\r/g, '').replace(/\n$/, '').split('\n').forEach((line, i) => line.split('\t').forEach((v, j) => { const c = a.c + j, r = a.r + i; if (c < MAXC && r < MAXR) { grow(c, r); setEntry(refOf(c, r), v); } }));
+              }
+            });
+          });
+          function fill(dir) {
+            const g = rng();
+            mutate(() => {
+              if (dir === 'down') for (let r = g.r1 + 1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) copyCell(c, g.r1, c, r);
+              else for (let c = g.c1 + 1; c <= g.c2; c++) for (let r = g.r1; r <= g.r2; r++) copyCell(g.c1, r, c, r);
+            });
+          }
+          function copyCell(c0, r0, c1, r1) {
+            const s = refOf(c0, r0), t = refOf(c1, r1), v = shiftFormula(d.cells[s] ?? '', c1 - c0, r1 - r0);
+            if (v === '') delete d.cells[t]; else d.cells[t] = v;
+            if (d.fmt[s]) d.fmt[t] = { ...d.fmt[s] }; else delete d.fmt[t];
+          }
+
+          /* --- 서식 --- */
+          function applyFmt(patch) {
+            mutate(() => eachSel((c, r, ref) => {
+              const f = Object.assign({}, d.fmt[ref], patch);
+              Object.keys(f).forEach((k) => (f[k] === undefined || f[k] === false || f[k] === '' || (k === 'al' && f[k] === 'auto')) && delete f[k]);
+              if (Object.keys(f).length) d.fmt[ref] = f; else delete d.fmt[ref];
+            }));
+          }
+          const toggleFmt = (k) => applyFmt({ [k]: !(d.fmt[refOf(a.c, a.r)] || {})[k] });
+          const changeDec = (n) => { const f = d.fmt[refOf(a.c, a.r)] || {}; const base = f.dec ?? (f.nf === 'number' ? 2 : 0); applyFmt({ dec: Math.max(0, Math.min(10, base + n)), nf: f.nf || 'number' }); };
+
+          /* --- 구조 편집 (행/열 삽입·삭제, 수식 참조 갱신) --- */
+          function structural(kind, n) {
+            const idx = kind === 'row' ? a.r : a.c;
+            if (n > 0 && (kind === 'row' ? d.rows >= MAXR : d.cols >= MAXC)) return App.toast('더 이상 추가할 수 없습니다');
+            if (n < 0 && (kind === 'row' ? d.rows <= 1 : d.cols <= 1)) return;
+            const mp = (c, r) => (kind === 'row'
+              ? (n > 0 ? { c, r: r >= idx ? r + 1 : r } : r === idx ? null : { c, r: r > idx ? r - 1 : r })
+              : (n > 0 ? { c: c >= idx ? c + 1 : c, r } : c === idx ? null : { c: c > idx ? c - 1 : c, r }));
+            mutate(() => {
+              const nc = {}, nf = {};
+              Object.entries(d.cells).forEach(([ref, raw]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nc[refOf(q.c, q.r)] = typeof raw === 'string' && raw[0] === '=' ? '=' + mapRefs(raw.slice(1), (c, r) => mp(c, r)) : raw; });
+              Object.entries(d.fmt).forEach(([ref, f]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nf[refOf(q.c, q.r)] = f; });
+              d.cells = nc; d.fmt = nf;
+              if (kind === 'row') d.rows += n;
+              else { const w = {}; Object.entries(d.colw).forEach(([c, v]) => { const q = mp(+c, 0); if (q) w[q.c] = v; }); d.colw = w; d.cols += n; }
+              buildGrid();
+            });
+            select(Math.min(a.c, d.cols - 1), Math.min(a.r, d.rows - 1));
+          }
+          function sortSel(dir) {
+            const g = rng();
+            if (g.r1 === g.r2) return App.toast('정렬할 행 범위를 드래그로 선택하세요 (기준: 활성 셀의 열)');
+            const rows = []; for (let r = g.r1; r <= g.r2; r++) rows.push(r);
+            const key = (r) => eng.val(refOf(a.c, r));
+            const sorted = [...rows].sort((x, y) => {
+              const A = key(x), B = key(y);
+              if (A === '' && B !== '') return 1; if (B === '' && A !== '') return -1;
+              const c = typeof A === 'number' && typeof B === 'number' ? A - B : String(A).localeCompare(String(B), 'ko', { numeric: true });
+              return dir * c;
+            });
+            mutate(() => {
+              const oc = {}, of = {};
+              rows.forEach((r) => { for (let c = g.c1; c <= g.c2; c++) { oc[refOf(c, r)] = d.cells[refOf(c, r)]; of[refOf(c, r)] = d.fmt[refOf(c, r)]; } });
+              sorted.forEach((src, i) => { const r = rows[i]; for (let c = g.c1; c <= g.c2; c++) { const s = refOf(c, src), t = refOf(c, r); if (oc[s] === undefined) delete d.cells[t]; else d.cells[t] = shiftFormula(oc[s], 0, r - src); if (of[s]) d.fmt[t] = of[s]; else delete d.fmt[t]; } });
+            });
+          }
+          function autoSum() {
+            const col0 = a.c; let r = a.r - 1, n = 0;
+            while (r >= 0 && typeof eng.val(refOf(col0, r)) === 'number') { r--; n++; }
+            if (n) return mutate(() => setEntry(refOf(a.c, a.r), `=SUM(${refOf(col0, r + 1)}:${refOf(col0, a.r - 1)})`));
+            let c = a.c - 1; n = 0;
+            while (c >= 0 && typeof eng.val(refOf(c, a.r)) === 'number') { c--; n++; }
+            if (n) return mutate(() => setEntry(refOf(a.c, a.r), `=SUM(${refOf(c + 1, a.r)}:${refOf(a.c - 1, a.r)})`));
+            App.toast('위쪽 또는 왼쪽에 합계할 숫자가 없습니다');
+          }
+
+          /* --- 이미지 (셀 위에 떠 있는 이미지: 이동/크기 조절/삭제) --- */
+          function selectImg(img) { selImg = img; imgLayer.querySelectorAll('.sheet-img').forEach((el) => el.classList.toggle('sel', el._img === img)); }
+          function renderImages() {
+            imgLayer.innerHTML = '';
+            d.images.forEach((im) => {
+              const el = document.createElement('div'); el._img = im; el.className = 'sheet-img' + (im === selImg ? ' sel' : '');
+              el.style.cssText = `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px`;
+              el.innerHTML = `<img src="${App.esc(im.src)}" draggable="false" alt=""><i class="ih"></i>`;
+              el.onmousedown = (e) => {
+                e.stopPropagation(); selectImg(im); wrap.focus({ preventScroll: true });
+                const x0 = e.clientX, y0 = e.clientY, ox = im.x, oy = im.y, ow = im.w, oh = im.h, resize = e.target.classList.contains('ih'), ratio = ow / oh;
+                e.preventDefault();
+                const mv = (ev) => {
+                  if (resize) { im.w = Math.max(30, ow + ev.clientX - x0); im.h = im.w / ratio; }
+                  else { im.x = Math.max(0, ox + ev.clientX - x0); im.y = Math.max(0, oy + ev.clientY - y0); }
+                  el.style.cssText = `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px`;
+                };
+                const end = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', end); col.touch(d); };
+                document.addEventListener('mousemove', mv); document.addEventListener('mouseup', end);
+              };
+              imgLayer.appendChild(el);
+            });
+          }
+          function addImage({ src, w, h }) {
+            const k = Math.min(1, 360 / w), t = td(a.c, a.r);
+            const im = { id: App.uid(), src, x: t.offsetLeft, y: t.offsetTop, w: Math.round(w * k), h: Math.round(h * k) };
+            d.images.push(im); selImg = im; col.touch(d); renderImages(); wrap.focus({ preventScroll: true });
+          }
+
+          /* --- 도구 모음 --- */
+          const btn = (html, title, fn, cls = 'tbtn') => { const el = document.createElement('button'); el.className = cls; el.innerHTML = html; el.title = title; el.onmousedown = (e) => e.preventDefault(); el.onclick = () => { fn(); if (!editing) wrap.focus({ preventScroll: true }); }; tb.appendChild(el); return el; };
+          const sepEl = () => { const s = document.createElement('span'); s.className = 'sep'; tb.appendChild(s); };
+          const select_ = (opts, title, fn) => { const s = document.createElement('select'); s.className = 'tsel'; s.title = title; opts.forEach(([v, l, g]) => s.add(new Option(l, v))); s.onchange = () => { fn(s.value); wrap.focus({ preventScroll: true }); }; tb.appendChild(s); return s; };
+          const colorIn = (title, def, fn, label) => { const w = document.createElement('label'); w.className = 'tcolor-wrap'; w.title = title; w.innerHTML = `<span>${label}</span>`; const i = document.createElement('input'); i.type = 'color'; i.value = def; i.className = 'tcolor'; i.onchange = () => { fn(i.value); wrap.focus({ preventScroll: true }); }; w.appendChild(i); tb.appendChild(w); return i; };
+          const bUndo = btn('↶', '실행 취소 (Ctrl+Z)', doUndo), bRedo = btn('↷', '다시 실행 (Ctrl+Y)', doRedo); sepEl();
+          const fsel = document.createElement('select'); fsel.className = 'tsel'; fsel.title = '함수 삽입';
+          fsel.add(new Option('fx 함수', ''));
+          Object.entries(FN_GROUPS).forEach(([g, list]) => { const og = document.createElement('optgroup'); og.label = g; list.split(' ').forEach((f) => og.appendChild(new Option(f, f))); fsel.appendChild(og); });
+          fsel.onchange = () => { if (fsel.value) { const f = fsel.value; fsel.selectedIndex = 0; startEdit('=' + f + '('); } };
+          tb.appendChild(fsel);
+          btn('Σ', '자동 합계', autoSum); sepEl();
+          const bB = btn('<b>B</b>', '굵게 (Ctrl+B)', () => toggleFmt('b')), bI = btn('<i>I</i>', '기울임 (Ctrl+I)', () => toggleFmt('i')), bU = btn('<u>U</u>', '밑줄 (Ctrl+U)', () => toggleFmt('u'));
+          colorIn('글자색', '#dc2626', (v) => applyFmt({ color: v }), 'A'); colorIn('채우기 색', '#fde68a', (v) => applyFmt({ bg: v }), '🎨');
+          btn('∅', '색 지우기', () => applyFmt({ color: undefined, bg: undefined }));
+          sepEl();
+          const bL = btn('⯇', '왼쪽 정렬', () => applyFmt({ al: 'left' })), bC = btn('≡', '가운데 정렬', () => applyFmt({ al: 'center' })), bR = btn('⯈', '오른쪽 정렬', () => applyFmt({ al: 'right' }));
+          const bd = select_([['', '테두리'], ['all', '모든 테두리'], ['none', '테두리 없음']], '테두리', (v) => { if (v) applyFmt({ bd: v === 'all' }); bd.selectedIndex = 0; });
+          sepEl();
+          const nfSel = select_(NF, '표시 형식', (v) => applyFmt({ nf: v === 'general' ? undefined : v, dec: undefined }));
+          btn('.0←', '소수 자릿수 줄이기', () => changeDec(-1)); btn('.00→', '소수 자릿수 늘리기', () => changeDec(1)); sepEl();
+          btn('행＋', '위에 행 삽입', () => structural('row', 1)); btn('행－', '행 삭제', () => structural('row', -1));
+          btn('열＋', '왼쪽에 열 삽입', () => structural('col', 1)); btn('열－', '열 삭제', () => structural('col', -1)); sepEl();
+          btn('A→Z', '오름차순 정렬 (선택 범위, 활성 셀 열 기준)', () => sortSel(1)); btn('Z→A', '내림차순 정렬', () => sortSel(-1)); sepEl();
+          btn('🖼 이미지', '이미지 삽입 (붙여넣기도 가능)', () => App.pickImage().then(addImage), 'tbtn wide');
+          btn('지우기', '선택 영역 내용 지우기', clearSel, 'tbtn wide');
+          function syncToolbar() {
+            const f = d.fmt[refOf(a.c, a.r)] || {};
+            bB.classList.toggle('on', !!f.b); bI.classList.toggle('on', !!f.i); bU.classList.toggle('on', !!f.u);
+            bL.classList.toggle('on', f.al === 'left'); bC.classList.toggle('on', f.al === 'center'); bR.classList.toggle('on', f.al === 'right');
+            nfSel.value = f.nf || 'general'; bUndo.disabled = !undo.length; bRedo.disabled = !redo.length;
+          }
+
+          $('[data-a=exp]').onclick = () => {
+            let maxC = 0, maxR = 0;
             Object.keys(d.cells).forEach((k) => { const p = parseRef(k); if (p) { maxC = Math.max(maxC, p.c); maxR = Math.max(maxR, p.r); } });
             const lines = [];
-            for (let r = 0; r <= maxR; r++) { const row = []; for (let c = 0; c <= maxC; c++) row.push(csvCell(fmt(eng.val(refOf(c, r))))); lines.push(row.join(',')); }
+            for (let r = 0; r <= maxR; r++) { const row = []; for (let c = 0; c <= maxC; c++) row.push(csvCell(display(eng.val(refOf(c, r)), d.fmt[refOf(c, r)]))); lines.push(row.join(',')); }
             App.download((d.title || '시트') + '.csv', '﻿' + lines.join('\r\n'), 'text/csv');
           };
-          main.querySelector('[data-a=imp]').onclick = async () => {
+          $('[data-a=imp]').onclick = async () => {
             const f = await App.pickFile('.csv,text/csv'); if (!f) return;
-            if (!confirm('현재 시트 내용이 가져온 CSV로 대체됩니다. 계속할까요?')) return;
-            d.cells = {};
-            parseCSV(f.text.replace(/^﻿/, '')).slice(0, ROWS).forEach((row, r) => row.slice(0, COLS).forEach((v, c) => setCell(refOf(c, r), v)));
-            changed();
+            if (!confirm('현재 시트 내용이 가져온 CSV로 대체됩니다. (실행 취소 가능) 계속할까요?')) return;
+            mutate(() => {
+              d.cells = {}; d.fmt = {};
+              const rows = parseCSV(f.text.replace(/^﻿/, '')).slice(0, MAXR);
+              rows.forEach((row, r) => row.slice(0, MAXC).forEach((v, c) => setEntry(refOf(c, r), v)));
+              d.rows = Math.max(100, Math.min(MAXR, rows.length + 20)); d.cols = Math.max(26, Math.min(MAXC, Math.max(0, ...rows.map((r) => r.length)) + 4));
+              buildGrid();
+            });
           };
-          recalc(); select(0, 0); wrap.focus({ preventScroll: true });
+          buildGrid(); recalc(); renderImages(); select(0, 0); wrap.focus({ preventScroll: true });
         },
       });
     },

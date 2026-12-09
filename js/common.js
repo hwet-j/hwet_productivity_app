@@ -4,13 +4,46 @@
   const PREFIX = 'office:';
 
   App.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  App.load = (k, d) => {
-    try { const v = localStorage.getItem(PREFIX + k); return v == null ? d : JSON.parse(v); }
-    catch (e) { return d; }
-  };
+  /* 저장소: IndexedDB(대용량, 이미지 지원) + 메모리 캐시. 기존 localStorage 데이터는 자동 이전 */
+  const mem = new Map();
+  let db = null;
+  const idbReq = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  App.ready = (async () => {
+    try {
+      db = await new Promise((res, rej) => {
+        const r = indexedDB.open('my-office', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      });
+      const st = db.transaction('kv').objectStore('kv');
+      const keys = await idbReq(st.getAllKeys()), vals = await idbReq(st.getAll());
+      keys.forEach((k, i) => mem.set(k, vals[i]));
+    } catch (e) { db = null; }
+    // 구버전(localStorage) 데이터 이전
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const lk = localStorage.key(i);
+      if (!lk || !lk.startsWith(PREFIX) || lk === PREFIX + 'theme') continue;
+      const k = lk.slice(PREFIX.length);
+      try {
+        if (!mem.has(k)) { const v = JSON.parse(localStorage.getItem(lk)); mem.set(k, v); if (db) await idbReq(db.transaction('kv', 'readwrite').objectStore('kv').put(v, k)); }
+        if (db) localStorage.removeItem(lk);
+      } catch (e) { /* 손상된 항목은 무시 */ }
+    }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  })();
+  App.load = (k, d) => (mem.has(k) ? mem.get(k) : d);
   App.save = (k, v) => {
-    try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); }
-    catch (e) { App.toast('저장 공간이 부족합니다. 백업 후 오래된 항목을 삭제하세요.'); }
+    mem.set(k, v);
+    try {
+      if (db) {
+        const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k);
+        tx.onerror = () => App.toast('저장에 실패했습니다. 저장 공간을 확인하세요.');
+      } else localStorage.setItem(PREFIX + k, JSON.stringify(v));
+    } catch (e) { App.toast('저장 공간이 부족합니다. 백업 후 오래된 항목을 삭제하세요.'); }
+  };
+  App.dump = () => Object.fromEntries(mem);
+  App.restoreAll = async (data) => {
+    for (const [k, v] of Object.entries(data)) { mem.set(k, v); if (db) await idbReq(db.transaction('kv', 'readwrite').objectStore('kv').put(v, k)); else localStorage.setItem(PREFIX + k, JSON.stringify(v)); }
   };
   App.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   App.pad = (n) => String(n).padStart(2, '0');
@@ -30,12 +63,33 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
-  App.pickFile = (accept) => new Promise((res) => {
-    const i = document.createElement('input'); i.type = 'file'; i.accept = accept;
-    i.onchange = () => {
-      const f = i.files[0]; if (!f) return;
-      const r = new FileReader(); r.onload = () => res({ name: f.name, text: r.result }); r.readAsText(f);
+  App.pickFiles = (accept, multiple) => new Promise((res) => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = !!multiple;
+    i.onchange = () => Promise.all([...i.files].map((f) => new Promise((r) => { const fr = new FileReader(); fr.onload = () => r({ name: f.name, text: fr.result }); fr.readAsText(f); }))).then(res);
+    i.click();
+  });
+  App.pickFile = async (accept) => (await App.pickFiles(accept, false))[0];
+
+  /* 이미지: 큰 파일은 축소해 data URL로 변환 */
+  App.readImage = (file, max = 1600) => new Promise((res, rej) => {
+    if (!file || !/^image\//.test(file.type)) return rej(new Error('image'));
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        if (k === 1 && file.size < 300e3) return res({ src: fr.result, w: img.width, h: img.height });
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res({ src: c.toDataURL(/png|gif|webp/.test(file.type) ? 'image/png' : 'image/jpeg', 0.85), w: c.width, h: c.height });
+      };
+      img.onerror = () => rej(new Error('image')); img.src = fr.result;
     };
+    fr.readAsDataURL(file);
+  });
+  App.pickImage = () => new Promise((res) => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+    i.onchange = () => i.files[0] && App.readImage(i.files[0]).then(res).catch(() => App.toast('이미지를 읽을 수 없습니다'));
     i.click();
   });
 
@@ -54,18 +108,18 @@
 
   /* 항목 컬렉션 (문서/시트/슬라이드/메모 공통). 변경은 디바운스 저장 */
   App.collection = (key, make) => {
-    let items = App.load(key, []);
+    let items = null; // 지연 로드 (저장소 준비 이후)
     let timer = null;
     const col = {
-      get items() { return items; },
-      find: (id) => items.find((i) => i.id === id),
+      get items() { return items || (items = App.load(key, [])); },
+      find: (id) => col.items.find((i) => i.id === id),
       add(extra) {
         const it = Object.assign({ id: App.uid(), updated: Date.now() }, make(), extra);
-        items.unshift(it); col.flush(); return it;
+        col.items.unshift(it); col.flush(); return it;
       },
-      remove(id) { items = items.filter((i) => i.id !== id); col.flush(); },
+      remove(id) { items = col.items.filter((i) => i.id !== id); col.flush(); },
       touch(it) { it.updated = Date.now(); clearTimeout(timer); timer = setTimeout(col.flush, 300); },
-      flush() { clearTimeout(timer); timer = null; App.save(key, items); },
+      flush() { clearTimeout(timer); timer = null; if (items) App.save(key, items); },
     };
     App.collections.push(col);
     return col;

@@ -1,6 +1,6 @@
 /* 할 일 */
 (function () {
-  let tasks = App.load('tasks', []);
+  let tasks = [];
   const persist = () => App.save('tasks', tasks);
   App.tasks = { all: () => tasks, reload: () => (tasks = App.load('tasks', [])), toggle(id) { const t = tasks.find((x) => x.id === id); if (t) { t.done = !t.done; persist(); } } };
   const PRI = ['보통', '중요', '긴급'];

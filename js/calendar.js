@@ -1,7 +1,7 @@
 /* 캘린더 (일정 + 마감일이 있는 할 일 표시) */
 (function () {
   const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
-  let events = App.load('events', []);
+  let events = [];
   const persist = () => App.save('events', events);
   App.events = { reload: () => (events = App.load('events', [])), all: () => events };
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];

@@ -1,48 +1,236 @@
-/* 메모 */
+/* 메모: 마크다운 + 미리보기, #태그 자동 분류, 고정/보관/휴지통, 검색·정렬, 이미지, 내보내기/가져오기 */
 (function () {
   const COLORS = ['#fef9c3', '#dcfce7', '#dbeafe', '#fce7f3', '#f3f4f6'];
-  const col = App.collection('memos', () => ({ title: '새 메모', text: '', color: COLORS[0], pinned: false }));
-  // 고정된 메모를 먼저 정렬하기 위해 표시용 정렬 사용
+  const col = App.collection('memos', () => ({ title: '새 메모', text: '', color: COLORS[4], pinned: false, archived: false, trashed: 0, tags: [], assets: {}, created: Date.now() }));
+  const TAG_RE = /(^|\s)#([\p{L}\p{N}_/-]+)/gu;
+  const stripCode = (t) => t.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
+  const tagsOf = (t) => [...new Set([...stripCode(t).matchAll(TAG_RE)].map((m) => m[2]))];
+  const titleOf = (t) => { const l = t.split('\n').find((x) => x.trim()); return l ? l.replace(/^[#>\-*\s\d.\[\]x]+/i, '').trim().slice(0, 80) || '새 메모' : '새 메모'; };
+  const snippet = (t) => { const ls = t.split('\n').filter((x) => x.trim()); return ls.slice(1).join(' ').replace(/[#*`>\[\]!_~]/g, '').slice(0, 90); };
+
+  /* ---- 마크다운 렌더러 (HTML 이스케이프 후 변환) ---- */
+  function render(text, memo) {
+    const E = App.esc;
+    const inline = (raw) => {
+      let s = E(raw);
+      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, al, u) => {
+        const src = u.startsWith('img:') ? (memo.assets[u.slice(4)] || '') : /^(https?:\/\/|data:image\/)/.test(u) ? u : '';
+        return src ? `<img alt="${al}" src="${src}">` : '';
+      });
+      s = s.replace(/\[\[([^\]]+)\]\]/g, (m, t) => `<a class="wiki" data-t="${t}">${t}</a>`);
+      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (/^(https?:\/\/|mailto:)/.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t));
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/~~([^~]+)~~/g, '<s>$1</s>');
+      return s.replace(TAG_RE, '$1<span class="tag">#$2</span>');
+    };
+    const lines = text.replace(/\r/g, '').split('\n'), out = []; let i = 0, stack = [], ck = 0, para = [];
+    const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+    const closeList = () => { while (stack.length) out.push('</li></' + stack.pop() + '>'); };
+    const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l || '') && (l || '').includes('-');
+    const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    while (i < lines.length) {
+      const l = lines[i]; let m;
+      if (/^```/.test(l)) { flushPara(); closeList(); const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push('<pre><code>' + E(buf.join('\n')) + '</code></pre>'); continue; }
+      if ((m = /^(\s*)([-*+]|\d+\.)\s+(?:\[( |x|X)\]\s+)?(.*)$/.exec(l))) {
+        flushPara();
+        const lv = Math.min(Math.floor(m[1].replace(/\t/g, '  ').length / 2), stack.length), tag = /\d/.test(m[2]) ? 'ol' : 'ul';
+        while (stack.length > lv + 1) out.push('</li></' + stack.pop() + '>');
+        if (stack.length === lv + 1) { out.push('</li>'); if (stack[lv] !== tag) { out.push('</' + stack.pop() + '>'); out.push('<' + tag + '>'); stack.push(tag); } }
+        else { out.push('<' + tag + '>'); stack.push(tag); }
+        if (m[3] !== undefined) { const on = m[3] !== ' '; out.push(`<li class="mtask${on ? ' done' : ''}"><input type="checkbox" data-i="${ck++}"${on ? ' checked' : ''}> ${inline(m[4])}`); }
+        else out.push('<li>' + inline(m[4]));
+        i++; continue;
+      }
+      closeList();
+      if (!l.trim()) { flushPara(); i++; continue; }
+      if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { flushPara(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
+      if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(l)) { flushPara(); out.push('<hr>'); i++; continue; }
+      if (/^>/.test(l)) { flushPara(); const buf = []; while (i < lines.length && /^>/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, '')); out.push('<blockquote>' + buf.map(inline).join('<br>') + '</blockquote>'); continue; }
+      if (l.includes('|') && isTableSep(lines[i + 1])) {
+        flushPara(); const head = cells(l); i += 2; const body = [];
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim()) body.push(cells(lines[i++]));
+        out.push('<table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' + body.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>');
+        continue;
+      }
+      para.push(l); i++;
+    }
+    flushPara(); closeList();
+    return out.join('');
+  }
+  function toggleCheck(text, n) { // n번째 체크박스 토글 (코드블록 제외)
+    let fence = false, k = 0;
+    return text.split('\n').map((l) => {
+      if (/^```/.test(l)) { fence = !fence; return l; }
+      if (!fence && /^\s*([-*+]|\d+\.)\s+\[( |x|X)\]/.test(l)) { if (k++ === n) return l.replace(/\[( |x|X)\]/, (m, c) => (c === ' ' ? '[x]' : '[ ]')); }
+      return l;
+    }).join('\n');
+  }
+
+  const fmtDate = (t) => { const d = new Date(t), n = new Date(); return d.toDateString() === n.toDateString() ? d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }); };
+
   App.views.memo = {
     label: '메모', icon: '🗒️',
     mount(root) {
-      if (!col.items.length) col.add({ title: '첫 메모', text: '가볍게 적어두세요. 색상과 고정(📌)을 지원합니다.' });
-      let cur = App.load('cur.memo', null); if (!col.find(cur)) cur = col.items[0].id;
-      let q = '';
-      root.innerHTML = `<div class="split"><aside><div class="lp-search"><input type="search" placeholder="메모 검색"></div><div class="lp-host"></div></aside><section class="pane-main"></section></div>`;
-      const host = root.querySelector('.lp-host'), main = root.querySelector('.pane-main');
-      const sorted = () => ({ get items() { return [...col.items].sort((a, b) => b.pinned - a.pinned); } });
-      const list = App.listPane(host, sorted(), {
-        icon: '', getCur: () => cur, query: () => q, search: (m) => m.title + ' ' + m.text,
-        onSelect: (m) => show(m.id), onNew: () => show(col.add().id),
-        onDelete: (m) => { col.remove(m.id); if (!col.items.length) col.add(); show(cur === m.id ? col.items[0].id : cur); },
+      // 구버전 메모 변환 + 휴지통 30일 자동 비우기
+      col.items.forEach((m) => {
+        if (m.v === 2) return;
+        if (m.title && !/^\s*#/.test(m.text || '')) m.text = '# ' + m.title + '\n\n' + (m.text || '');
+        Object.assign(m, { v: 2, archived: !!m.archived, trashed: m.trashed || 0, assets: m.assets || {}, created: m.created || m.updated, tags: tagsOf(m.text || ''), color: m.color || COLORS[4] });
       });
-      // 목록 아이콘에 색/고정 표시
-      const decorate = () => host.querySelectorAll('.lp-item').forEach((el, i) => {
-        const m = sorted().items.filter((x) => !q || (x.title + ' ' + x.text).toLowerCase().includes(q.toLowerCase()))[i];
-        if (m) el.querySelector('.lp-icon').innerHTML = `<span class="dot" style="background:${m.color}"></span>${m.pinned ? '📌' : ''}`;
-      });
-      root.querySelector('.lp-search input').oninput = (e) => { q = e.target.value; list.render(); decorate(); };
-      function show(id) {
-        cur = id; App.save('cur.memo', id); const m = col.find(id);
-        main.innerHTML = `
-          <div class="head"><input class="title-input" placeholder="제목"><div class="grow"></div>
-            <span class="swatches"></span><button class="btn" data-a="pin"></button></div>
-          <textarea class="memo-text" placeholder="내용을 입력하세요"></textarea>
-          <div class="statusbar"><span class="cc"></span><span class="grow"></span><span>자동 저장됨</span></div>`;
-        const t = main.querySelector('.title-input'), ta = main.querySelector('textarea'), pin = main.querySelector('[data-a=pin]');
-        t.value = m.title; ta.value = m.text; ta.style.background = m.color;
-        const paintPin = () => (pin.textContent = m.pinned ? '📌 고정됨' : '📌 고정');
-        paintPin();
-        const cc = main.querySelector('.cc'); const count = () => (cc.textContent = `${ta.value.length} 자`); count();
-        t.oninput = () => { m.title = t.value; col.touch(m); list.render(); decorate(); };
-        ta.oninput = () => { m.text = ta.value; col.touch(m); count(); };
-        pin.onclick = () => { m.pinned = !m.pinned; col.touch(m); paintPin(); list.render(); decorate(); };
-        const sw = main.querySelector('.swatches');
-        COLORS.forEach((c) => { const b = document.createElement('button'); b.className = 'swatch'; b.style.background = c; b.onclick = () => { m.color = c; ta.style.background = c; col.touch(m); list.render(); decorate(); }; sw.appendChild(b); });
-        list.render(); decorate();
+      const old = Date.now() - 30 * 864e5;
+      if (col.items.some((m) => m.trashed && m.trashed < old)) { col.items.filter((m) => m.trashed && m.trashed < old).forEach((m) => col.remove(m.id)); }
+      col.flush();
+      if (!col.items.length) col.add({ text: '# 첫 메모\n\n**마크다운**으로 빠르게 적어보세요 #시작\n\n- [ ] 체크리스트도 됩니다\n- [x] 완료 항목은 미리보기에서 클릭\n\n이미지는 붙여넣기(Ctrl+V)로 넣을 수 있고, `[[메모 제목]]`으로 다른 메모와 연결됩니다.', title: '첫 메모', tags: ['시작'] });
+
+      const st = { view: 'all', tag: null, q: '', sort: App.load('memo.sort', 'updated'), mode: App.load('memo.mode', 'split'), cur: App.load('cur.memo', null) };
+      root.innerHTML = `
+        <div class="memo-app">
+          <aside class="memo-nav">
+            <button class="btn primary" data-a="new">＋ 새 메모</button>
+            <input type="search" class="mq" placeholder="검색 (제목·내용·#태그)">
+            <div class="mviews"></div><div class="mtags"></div>
+            <div class="mnav-foot"><button class="btn" data-a="exp">전체 내보내기(.md)</button><button class="btn" data-a="imp">가져오기(.md/.txt)</button></div>
+          </aside>
+          <section class="memo-list"><div class="ml-head"><span class="ml-count"></span><select class="msort"><option value="updated">수정일순</option><option value="created">생성일순</option><option value="title">제목순</option></select></div><div class="ml-items"></div></section>
+          <section class="memo-edit"></section>
+        </div>`;
+      const $ = (s) => root.querySelector(s);
+      const viewsEl = $('.mviews'), tagsEl = $('.mtags'), listEl = $('.ml-items'), edit = $('.memo-edit'), cnt = $('.ml-count');
+      $('.msort').value = st.sort;
+
+      const live = () => col.items.filter((m) => !m.trashed);
+      const inView = (m) => {
+        if (st.view === 'trash') return !!m.trashed;
+        if (m.trashed) return false;
+        if (st.view === 'archive') return m.archived;
+        if (m.archived) return false;
+        return st.view === 'pinned' ? m.pinned : true;
+      };
+      const visible = () => {
+        const q = st.q.trim().toLowerCase();
+        return col.items.filter((m) => inView(m) && (!st.tag || (m.tags || []).includes(st.tag)) && (!q || (m.text + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q.replace(/^#/, ''))))
+          .sort((a, b) => (b.pinned - a.pinned) || (st.sort === 'title' ? a.title.localeCompare(b.title, 'ko') : (b[st.sort] || 0) - (a[st.sort] || 0)));
+      };
+      function renderNav() {
+        const n = (f) => col.items.filter(f).length;
+        viewsEl.innerHTML = [['all', '🗒️ 전체', n((m) => !m.trashed && !m.archived)], ['pinned', '📌 고정', n((m) => !m.trashed && !m.archived && m.pinned)], ['archive', '🗄️ 보관함', n((m) => !m.trashed && m.archived)], ['trash', '🗑️ 휴지통', n((m) => m.trashed)]]
+          .map(([v, l, c]) => `<button class="mv${st.view === v ? ' on' : ''}" data-v="${v}">${l}<span>${c}</span></button>`).join('');
+        const counts = {}; live().filter((m) => !m.archived).forEach((m) => (m.tags || []).forEach((t) => (counts[t] = (counts[t] || 0) + 1)));
+        const tags = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+        tagsEl.innerHTML = tags.length ? '<div class="mt-title">태그</div>' + tags.map(([t, c]) => `<button class="mv tg${st.tag === t ? ' on' : ''}" data-t="${App.esc(t)}"># ${App.esc(t)}<span>${c}</span></button>`).join('') : '';
       }
-      show(cur);
+      function renderList() {
+        const items = visible(); cnt.textContent = `${items.length}개`;
+        listEl.innerHTML = items.length ? '' : `<div class="empty">${st.view === 'trash' ? '휴지통이 비어 있습니다' : '메모가 없습니다'}</div>`;
+        items.forEach((m) => {
+          const d = document.createElement('div'); d.className = 'mcard' + (m.id === st.cur ? ' active' : ''); d.style.borderLeftColor = m.color;
+          d.innerHTML = `<div class="mc-top"><b>${m.pinned ? '📌 ' : ''}${App.esc(m.title || '새 메모')}</b><small>${fmtDate(m.updated)}</small></div><div class="mc-snip">${App.esc(snippet(m.text)) || '<i>내용 없음</i>'}</div>${(m.tags || []).length ? '<div class="mc-tags">' + m.tags.slice(0, 4).map((t) => `<span class="tag">#${App.esc(t)}</span>`).join('') + '</div>' : ''}`;
+          d.onclick = () => open(m.id); listEl.appendChild(d);
+        });
+        renderNav();
+      }
+      function open(id) {
+        st.cur = id; App.save('cur.memo', id);
+        const m = col.find(id); if (!m) { edit.innerHTML = '<div class="empty big">메모를 선택하거나 새로 만드세요</div>'; return renderList(); }
+        const trashed = !!m.trashed;
+        edit.innerHTML = `
+          <div class="mtool">
+            ${trashed ? '' : `<button data-f="**" title="굵게 (Ctrl+B)"><b>B</b></button><button data-f="*" title="기울임 (Ctrl+I)"><i>I</i></button><button data-f="~~" title="취소선">S</button>
+            <button data-p="# " title="제목">H</button><button data-p="- " title="목록">•</button><button data-p="1. " title="번호 목록">1.</button><button data-p="- [ ] " title="체크리스트">☑</button><button data-p="> " title="인용">❝</button>
+            <button data-f="\`" title="코드">&lt;/&gt;</button><button data-a="link" title="링크 (Ctrl+K)">🔗</button><button data-a="img" title="이미지 (붙여넣기도 가능)">🖼</button><button data-a="date" title="오늘 날짜">📅</button><button data-a="table" title="표">▦</button>`}
+            <span class="grow"></span>
+            <span class="seg"><button data-m="edit">편집</button><button data-m="split">분할</button><button data-m="preview">미리보기</button></span>
+          </div>
+          <div class="mbar">
+            ${trashed ? '<button class="btn" data-a="restore">↩ 복원</button><button class="btn danger" data-a="purge">영구 삭제</button><span class="muted">30일 후 자동 삭제됩니다</span>'
+              : `<span class="swatches"></span><button class="btn" data-a="pin">${m.pinned ? '📌 고정 해제' : '📌 고정'}</button><button class="btn" data-a="arch">${m.archived ? '↩ 보관 해제' : '🗄️ 보관'}</button><button class="btn" data-a="md">내보내기(.md)</button><button class="btn danger" data-a="trash">🗑️ 삭제</button>`}
+          </div>
+          <div class="mbody m-${st.mode}"><textarea class="mtext" spellcheck="false" placeholder="여기에 입력하세요. 마크다운과 #태그를 지원합니다." ${trashed ? 'readonly' : ''}></textarea><div class="mprev"></div></div>
+          <div class="statusbar"><span class="cc"></span><span class="grow"></span><span>만든 날 ${new Date(m.created).toLocaleDateString('ko-KR')} · 수정 ${new Date(m.updated).toLocaleString('ko-KR')}</span></div>`;
+        const ta = edit.querySelector('textarea'), pv = edit.querySelector('.mprev'), body = edit.querySelector('.mbody'), cc = edit.querySelector('.cc');
+        ta.value = m.text; ta.style.background = 'var(--panel)';
+        edit.querySelectorAll('.seg button').forEach((b) => { b.classList.toggle('on', b.dataset.m === st.mode); b.onclick = () => { st.mode = b.dataset.m; App.save('memo.mode', st.mode); body.className = 'mbody m-' + st.mode; edit.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b)); }; });
+        const drawPrev = () => { pv.innerHTML = render(m.text, m); pv.style.borderTopColor = m.color; };
+        let timer; const save = () => {
+          m.text = ta.value; m.title = titleOf(m.text); m.tags = tagsOf(m.text); col.touch(m);
+          cc.textContent = `${m.text.length}자 · ${(m.text.match(/\S+/g) || []).length}단어`;
+          clearTimeout(timer); timer = setTimeout(() => { drawPrev(); renderList(); }, 200);
+        };
+        ta.oninput = save; cc.textContent = `${m.text.length}자 · ${(m.text.match(/\S+/g) || []).length}단어`; drawPrev();
+        pv.onclick = (e) => {
+          const c = e.target.closest('input[type=checkbox]');
+          if (c) { m.text = toggleCheck(m.text, +c.dataset.i); ta.value = m.text; col.touch(m); drawPrev(); return; }
+          const w = e.target.closest('a.wiki');
+          if (w) { const t = w.dataset.t.toLowerCase(), f = live().find((x) => x.title.toLowerCase() === t); if (f) { st.view = 'all'; st.tag = null; open(f.id); } else if (confirm(`"${w.dataset.t}" 메모가 없습니다. 새로 만들까요?`)) { const n = col.add({ text: '# ' + w.dataset.t + '\n\n', title: w.dataset.t }); open(n.id); } return; }
+          const t = e.target.closest('.tag'); if (t) { st.tag = t.textContent.slice(1); st.view = 'all'; renderList(); }
+        };
+        // 편집 도우미
+        const sel = () => [ta.selectionStart, ta.selectionEnd];
+        const put = (s, e, text, cs, ce) => { ta.focus(); ta.setRangeText(text, s, e, 'end'); ta.setSelectionRange(cs ?? s + text.length, ce ?? cs ?? s + text.length); save(); };
+        const wrapSel = (f) => { const [s, e] = sel(), t = ta.value.slice(s, e) || '텍스트'; put(s, e, f + t + f, s + f.length, s + f.length + t.length); };
+        const prefix = (p) => { let [s, e] = sel(); const a = ta.value.lastIndexOf('\n', s - 1) + 1; const block = ta.value.slice(a, e); const rep = block.split('\n').map((l) => (l.startsWith(p) ? l.slice(p.length) : p + l)).join('\n'); put(a, e, rep, a, a + rep.length); };
+        edit.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => wrapSel(b.dataset.f)));
+        edit.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => prefix(b.dataset.p)));
+        const insertImage = ({ src }) => { const id = 'i' + App.uid(); m.assets[id] = src; const [s, e] = sel(); put(s, e, `\n![이미지](img:${id})\n`); };
+        const act = {
+          link: () => { const [s, e] = sel(), t = ta.value.slice(s, e) || '링크'; const u = prompt('링크 주소(URL)', 'https://'); if (u) put(s, e, `[${t}](${u})`); },
+          img: () => App.pickImage().then(insertImage),
+          date: () => { const [s, e] = sel(); put(s, e, App.today()); },
+          table: () => { const [s, e] = sel(); put(s, e, '\n| 제목1 | 제목2 | 제목3 |\n| --- | --- | --- |\n| | | |\n'); },
+          pin: () => { m.pinned = !m.pinned; col.touch(m); open(m.id); },
+          arch: () => { m.archived = !m.archived; col.touch(m); App.toast(m.archived ? '보관함으로 이동했습니다' : '보관함에서 꺼냈습니다'); next(); },
+          trash: () => { m.trashed = Date.now(); col.touch(m); App.toast('휴지통으로 이동했습니다 (30일 보관)'); next(); },
+          restore: () => { m.trashed = 0; col.touch(m); st.view = 'all'; open(m.id); },
+          purge: () => { if (confirm('영구 삭제할까요? 되돌릴 수 없습니다.')) { col.remove(m.id); next(); } },
+          md: () => App.download((m.title || '메모') + '.md', toMd(m), 'text/markdown'),
+        };
+        const next = () => { const v = visible().filter((x) => x.id !== m.id); st.cur = v[0] && v[0].id; open(st.cur); };
+        edit.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => act[b.dataset.a]()));
+        const sw = edit.querySelector('.swatches');
+        if (sw) COLORS.forEach((c) => { const b = document.createElement('button'); b.className = 'swatch' + (c === m.color ? ' cur' : ''); b.style.background = c; b.title = '색상'; b.onclick = () => { m.color = c; col.touch(m); open(m.id); }; sw.appendChild(b); });
+        ta.addEventListener('keydown', (e) => {
+          const mod = e.ctrlKey || e.metaKey;
+          if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); wrapSel('**'); }
+          else if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); wrapSel('*'); }
+          else if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); act.link(); }
+          else if (e.key === 'Tab') { // 목록 들여쓰기/내어쓰기
+            e.preventDefault(); const [s, en] = sel(), a = ta.value.lastIndexOf('\n', s - 1) + 1, block = ta.value.slice(a, en);
+            const rep = block.split('\n').map((l) => (e.shiftKey ? l.replace(/^( {1,2}|\t)/, '') : '  ' + l)).join('\n'); put(a, en, rep, a, a + rep.length);
+          } else if (e.key === 'Enter' && !e.shiftKey && !mod) { // 목록 자동 이어쓰기
+            const [s, en] = sel(); if (s !== en) return;
+            const a = ta.value.lastIndexOf('\n', s - 1) + 1, line = ta.value.slice(a, s), mm = /^(\s*)([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?(.*)$/.exec(line);
+            if (!mm) return; e.preventDefault();
+            if (!mm[4]) return put(a, s, '', a); // 빈 항목에서 Enter → 목록 종료
+            const mark = /\d/.test(mm[2]) ? parseInt(mm[2]) + 1 + '.' : mm[2];
+            put(s, s, '\n' + mm[1] + mark + ' ' + (mm[3] ? '[ ] ' : ''));
+          }
+        });
+        ta.addEventListener('paste', (e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); App.readImage(f).then(insertImage).catch(() => {}); } });
+        ta.addEventListener('drop', (e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); App.readImage(f).then(insertImage).catch(() => {}); } });
+        renderList();
+        if (!trashed && !m.text) ta.focus();
+      }
+      const toMd = (m) => m.text.replace(/\(img:(\w+)\)/g, (x, id) => `(${m.assets[id] || ''})`);
+      function create() {
+        st.view = st.view === 'trash' || st.view === 'archive' ? 'all' : st.view;
+        const m = col.add({ text: st.tag ? '' : '', title: '새 메모' }); st.q = ''; $('.mq').value = ''; open(m.id); edit.querySelector('textarea').focus();
+      }
+      $('[data-a=new]').onclick = create;
+      $('.mq').oninput = (e) => { st.q = e.target.value; renderList(); };
+      $('.msort').onchange = (e) => { st.sort = e.target.value; App.save('memo.sort', st.sort); renderList(); };
+      viewsEl.onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; st.view = b.dataset.v; st.tag = null; renderList(); const v = visible(); if (!visible().some((x) => x.id === st.cur)) open(v[0] ? v[0].id : null); };
+      tagsEl.onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; st.tag = st.tag === b.dataset.t ? null : b.dataset.t; st.view = 'all'; renderList(); const v = visible(); if (!v.some((x) => x.id === st.cur)) open(v[0] ? v[0].id : null); };
+      $('[data-a=exp]').onclick = () => {
+        const all = live().map((m) => toMd(m)).join('\n\n---\n\n');
+        App.download(`memos-${App.today()}.md`, all, 'text/markdown');
+      };
+      $('[data-a=imp]').onclick = async () => {
+        const fs = await App.pickFiles('.md,.txt,text/markdown,text/plain', true); if (!fs.length) return;
+        fs.forEach((f) => { const text = f.text.replace(/\r/g, ''); const m = col.add({ text, title: titleOf(text) === '새 메모' ? f.name.replace(/\.\w+$/, '') : titleOf(text), tags: tagsOf(text) }); st.cur = m.id; });
+        App.toast(`${fs.length}개 메모를 가져왔습니다`); st.view = 'all'; open(st.cur);
+      };
+      const first = col.find(st.cur) && inView(col.find(st.cur)) ? st.cur : (visible()[0] || {}).id;
+      open(first);
     },
   };
   App.order.push('memo');

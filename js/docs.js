@@ -46,6 +46,20 @@
             };
             tb.appendChild(el);
           });
+          let range = null, picked = null;
+          document.addEventListener('selectionchange', () => { const sl = getSelection(); if (sl.rangeCount && page.contains(sl.anchorNode)) range = sl.getRangeAt(0).cloneRange(); });
+          const insertImg = ({ src }) => {
+            page.focus();
+            if (range) { const sl = getSelection(); sl.removeAllRanges(); sl.addRange(range); }
+            document.execCommand('insertImage', false, src); changed();
+          };
+          const ib = document.createElement('button'); ib.className = 'tbtn wide'; ib.textContent = '🖼 이미지'; ib.title = '이미지 삽입 (붙여넣기/끌어놓기도 가능)';
+          ib.onmousedown = (e) => e.preventDefault(); ib.onclick = () => App.pickImage().then(insertImg); tb.appendChild(ib);
+          const isz = sel([['', '이미지 크기'], ['25%', '25%'], ['50%', '50%'], ['75%', '75%'], ['100%', '100%']], 'tsel', (v) => { if (v && picked) { picked.style.width = v; changed(); } else if (v) App.toast('먼저 이미지를 클릭하세요'); });
+          tb.appendChild(isz);
+          page.addEventListener('click', (e) => { page.querySelectorAll('img.picked').forEach((i) => i.classList.remove('picked')); picked = e.target.tagName === 'IMG' ? e.target : null; if (picked) picked.classList.add('picked'); });
+          const imgFrom = (dt) => [...(dt.files || [])].find((f) => f.type.startsWith('image/'));
+          page.addEventListener('drop', (e) => { const f = imgFrom(e.dataTransfer); if (f) { e.preventDefault(); App.readImage(f).then(insertImg).catch(() => {}); } });
           const color = document.createElement('input'); color.type = 'color'; color.value = '#dc2626'; color.title = '글자 색';
           color.className = 'tcolor'; color.oninput = () => { document.execCommand('foreColor', false, color.value); changed(); };
           tb.appendChild(color);
@@ -56,12 +70,13 @@
             wc.textContent = `${t ? t.split(/\s+/).length : 0} 단어 · ${t.replace(/\s/g, '').length} 자`;
           }
           function changed() {
-            d.html = page.innerHTML; col.touch(d); stats();
+            page.querySelectorAll('img.picked').forEach((i) => i.classList.remove('picked')); d.html = page.innerHTML; if (picked) picked.classList.add('picked'); col.touch(d); stats();
             saved.textContent = '자동 저장됨';
           }
           page.addEventListener('input', changed);
-          page.addEventListener('paste', (e) => { // 붙여넣기는 텍스트로
+          page.addEventListener('paste', (e) => { // 이미지는 삽입, 그 외는 텍스트로
             e.preventDefault();
+            const f = imgFrom(e.clipboardData); if (f) return App.readImage(f).then(insertImg).catch(() => {});
             document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
           });
           title.addEventListener('input', () => { d.title = title.value; col.touch(d); refreshList(); });

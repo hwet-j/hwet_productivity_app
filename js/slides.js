@@ -73,7 +73,7 @@
               <button class="tbtn wide" data-a="dup">복제</button><button class="tbtn" data-a="up" title="위로">↑</button><button class="tbtn" data-a="down" title="아래로">↓</button>
               <button class="tbtn wide" data-a="del">삭제</button><span class="sep"></span>
               <span class="tlabel">테마</span><span class="swatches"></span><span class="sep"></span>
-              <button class="tbtn wide" data-a="list">• 글머리</button>
+              <button class="tbtn wide" data-a="list">• 글머리</button><button class="tbtn wide" data-a="img">🖼 이미지</button>
             </div>
             <div class="slides-body"><div class="thumbs"></div><div class="canvas"></div></div>
             <div class="statusbar"><span class="cnt"></span><span class="grow"></span><span>발표 중: ←/→ 이동, Esc 종료</span></div>`;
@@ -114,6 +114,11 @@
             down: () => { if (idx < deck.slides.length - 1) { [deck.slides[idx + 1], deck.slides[idx]] = [deck.slides[idx], deck.slides[idx + 1]]; idx++; } },
             del: () => { if (deck.slides.length === 1) return App.toast('마지막 슬라이드는 삭제할 수 없습니다'); deck.slides.splice(idx, 1); idx = Math.min(idx, deck.slides.length - 1); },
             list: () => { const s = deck.slides[idx]; s.body = s.body.includes('<ul') ? s.body.replace(/<\/?(ul|li)[^>]*>/g, (m) => (m.startsWith('</li') ? '<br>' : '')) : '<ul>' + (s.body.replace(/<[^>]+>/g, '').trim() ? '<li>' + s.body.replace(/<[^>]+>/g, '').trim() + '</li>' : '<li><br></li>') + '</ul>'; },
+          };
+          main.querySelector('[data-a=img]').onclick = async () => {
+            const im = await App.pickImage(); if (!im) return;
+            deck.slides[idx].body += `<div><img src="${im.src}" alt=""></div>`;
+            col.touch(deck); drawThumbs(); drawCanvas();
           };
           main.querySelectorAll('[data-a]').forEach((b) => {
             const a = b.dataset.a;
