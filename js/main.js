@@ -54,6 +54,9 @@
 
   /* PWA: 서비스 워커 등록 + 설치 버튼 */
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    // 새 버전이 활성화되면 한 번만 자동 새로고침 (저장되지 않은 내용은 먼저 저장)
+    const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController || reloaded) return; reloaded = true; App.flushAll(); location.reload(); });
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   let deferred = null; const ib = document.getElementById('btn-install');
