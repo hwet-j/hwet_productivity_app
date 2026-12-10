@@ -48,6 +48,11 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
   App.order.forEach((id) => {
     const v = App.views[id], a = document.createElement('a');
     a.href = '#' + id; a.className = 'rail-btn'; a.dataset.id = id; a.innerHTML = `${App.icon(v.icon, 20)}<span>${v.label}</span>`;
+    // 이미 열려 있는 메뉴를 다시 누르면 목록 패널을 접거나 펼침
+    a.addEventListener('click', (e) => {
+      const cur = App.views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
+      if (cur === id && App.sidebarToggle) { e.preventDefault(); App.sidebarToggle(); }
+    });
     nav.appendChild(a);
   });
   setBtn('btn-palette', 'search', '검색'); setBtn('btn-install', 'install', '설치'); setBtn('btn-export', 'download', '백업'); setBtn('btn-import', 'upload', '복원');
