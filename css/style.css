@@ -327,3 +327,6 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 .stab:hover{background:var(--panel);color:var(--text)}.stab.active{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:inset 0 -2px 0 var(--accent)}
 .stab.over{outline:2px dashed var(--accent)}.stab.dragging{opacity:.5}
 .stab-add{border:0;background:none;width:28px;height:28px;border-radius:7px;cursor:pointer;color:var(--muted);font-size:16px}.stab-add:hover{background:var(--panel);color:var(--accent)}
+
+.grid td.pt{outline:2px dashed #e03131;outline-offset:-2px}
+.stab.edit-origin{outline:2px dashed var(--accent);outline-offset:-2px}

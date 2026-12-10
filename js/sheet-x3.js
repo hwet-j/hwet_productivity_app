@@ -6,7 +6,7 @@
   const BAD = /[\[\]:*?\/\\!']/;
 
   App.sheetExt.push((X) => {
-    const { d, wrap, col } = X;
+    const { d, wrap, col, H } = X;
     const cur = () => d.pages.find((p) => p.id === d.active);
     const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
     const save = () => { const p = cur(); FIELDS.forEach((k) => { p[k] = d[k]; }); };   // 화면의 내용을 현재 탭 보관함에 저장
@@ -21,9 +21,9 @@
     };
     const done = () => { col.touch(d); X.clearUndo(); X.resetView(); draw(); };
 
-    function switchTo(id) {
+    function switchTo(id, keepEdit) {
       if (id === d.active) return; const t = d.pages.find((p) => p.id === id); if (!t) return;
-      if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // 편집 중이면 먼저 확정
+      if (!keepEdit && document.activeElement && document.activeElement.blur) document.activeElement.blur(); // 편집 중이면 먼저 확정
       save(); load(t); done();
     }
     function add() { const p = blank(uniq('시트' + (d.pages.length + 1))); save(); d.pages.splice(d.pages.indexOf(cur()) + 1, 0, p); load(p); done(); }
@@ -59,8 +59,9 @@
       bar.innerHTML = '<div class="stabs"></div><button class="stab-add" title="새 시트 추가">＋</button>';
       const box = bar.querySelector('.stabs');
       d.pages.forEach((pg) => {
-        const b = document.createElement('button'); b.className = 'stab' + (pg.id === d.active ? ' active' : ''); b.textContent = pg.name; b.title = pg.name + ' (더블클릭: 이름 바꾸기, 우클릭: 메뉴)'; b.draggable = true;
-        b.onclick = () => switchTo(pg.id);
+        const b = document.createElement('button'); b.className = 'stab' + (pg.id === d.active ? ' active' : '') + (X.editPageId === pg.id && pg.id !== d.active ? ' edit-origin' : ''); b.textContent = pg.name; b.title = pg.name + ' (더블클릭: 이름 바꾸기, 우클릭: 메뉴)'; b.draggable = true;
+        b.onmousedown = (e) => { if (X.pointingOK()) e.preventDefault(); }; // 수식 입력 중이면 편집을 유지한 채 시트만 이동
+        b.onclick = () => switchTo(pg.id, X.pointingOK());
         b.ondblclick = () => rename(pg);
         b.oncontextmenu = (e) => { e.preventDefault(); App.ctxMenu(e.clientX, e.clientY, [
           { label: '이름 바꾸기', icon: 'memo', run: () => rename(pg) }, { label: '복제', icon: 'sheet', run: () => dup(pg) },
@@ -78,6 +79,7 @@
       bar.querySelector('.stab-add').onclick = add;
       const act = box.querySelector('.active'); if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    H.gotoPage = (id) => switchTo(id, true);
     draw();
     X.pageAPI = { switchTo, add, rename, remove };
 

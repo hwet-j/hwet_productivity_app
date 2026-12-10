@@ -467,6 +467,11 @@
             if (rect.top < wr.top + 28) wrap.scrollTop -= wr.top + 28 - rect.top;
             if (rect.right > wr.right) wrap.scrollLeft += rect.right - wr.right + 4;
             if (rect.left < wr.left + 44) wrap.scrollLeft -= wr.left + 44 - rect.left;
+            if (originPage() && originPage() !== d.active) { // 다른 시트에서 참조를 고르는 중: 편집창은 숨기고 입력 내용은 수식 입력줄로 보여 줌
+              fxRef.textContent = pgName(originPage()) + '!' + (editing ? editRef : fxRefT) + ' 편집 중';
+              if (editing) { editor.style.opacity = '0'; editor.style.pointerEvents = 'none'; }
+            } else if (editing) { editor.style.opacity = ''; editor.style.pointerEvents = ''; }
+            paintPt();
             H.sel.forEach((fn) => fn());
           }
           const editText = (ref) => {
@@ -513,6 +518,38 @@
             updateSel();
           }
 
+          /* --- 수식 입력 중 셀 클릭으로 참조 넣기 (다른 시트 탭 포함) --- */
+          let editPage = null, fxPage = null, pt = null, ptDrag = null, ptEls = [];
+          const pgName = (id) => (d.pages.find((x) => x.id === id) || {}).name || '';
+          const inputNow = () => (editing ? editor : fxRefT ? fx : null);
+          const originPage = () => (editing ? editPage : fxRefT ? fxPage : null);
+          function canPoint() {
+            const el = inputNow(); if (!el || el.value[0] !== '=') return false;
+            if (pt && el.selectionStart === pt.end && el.selectionEnd === pt.end) return true; // 방금 넣은 참조는 다시 클릭해 교체
+            return /[=(,+\-*\/^&<>:;]$/.test(el.value.slice(0, el.selectionStart).trimEnd());
+          }
+          function paintPt() {
+            ptEls.forEach((t) => t.classList.remove('pt')); ptEls = [];
+            if (!pt || pt.page !== d.active) return;
+            for (let r = pt.g.r1; r <= pt.g.r2; r++) for (let c = pt.g.c1; c <= pt.g.c2; c++) { const t = tbody.rows[r] && tbody.rows[r].cells[c + 1]; if (t) { t.classList.add('pt'); ptEls.push(t); } }
+          }
+          function insertRef(g) {
+            const el = inputNow(); if (!el) return;
+            const txt = (d.active !== originPage() ? quoteSheet(pgName(d.active)) + '!' : '') + (g.c1 === g.c2 && g.r1 === g.r2 ? refOf(g.c1, g.r1) : refOf(g.c1, g.r1) + ':' + refOf(g.c2, g.r2));
+            const replace = pt && el.selectionStart === pt.end && el.selectionEnd === pt.end;
+            const s0 = replace ? pt.start : el.selectionStart, e0 = replace ? pt.end : el.selectionEnd;
+            el.value = el.value.slice(0, s0) + txt + el.value.slice(e0);
+            const pos = s0 + txt.length; el.setSelectionRange(pos, pos);
+            pt = { start: s0, end: pos, g, page: d.active };
+            if (el === editor) fx.value = editor.value;
+            paintPt();
+          }
+          const norm = (p, q) => ({ c1: Math.min(p.c, q.c), c2: Math.max(p.c, q.c), r1: Math.min(p.r, q.r), r2: Math.max(p.r, q.r) });
+          function goPage(pg, ref) { // 수식을 입력하던 원래 시트로 돌아가 값을 저장
+            if (H.gotoPage) H.gotoPage(pg);
+            const q = parseRef(ref); if (q) { a = { c: q.c, r: q.r }; b = { c: q.c, r: q.r }; updateSel(); }
+          }
+
           /* --- 편집 --- */
           function startEdit(initial) {
             const t = td(a.c, a.r), tr = t.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
@@ -521,13 +558,16 @@
             editor.style.width = Math.max(tr.width, 120) + 'px'; editor.style.height = tr.height + 'px';
             editor.value = initial ?? editText(refOf(a.c, a.r));
             editRef = refOf(a.c, a.r); // 편집 시작한 셀을 기억 (이후 선택이 바뀌어도 이 셀에 저장)
+            editPage = d.active; pt = null; editor.style.opacity = ''; editor.style.pointerEvents = '';
             editing = true; editor.focus();
             if (initial == null) editor.setSelectionRange(editor.value.length, editor.value.length);
           }
           function endEdit(save) {
             if (!editing) return; editing = false;
             const v = editor.value; editor.style.display = 'none';
-            const ref = editRef; editRef = null;
+            const ref = editRef, pg = editPage; editRef = null; editPage = null; pt = null; paintPt();
+            editor.style.opacity = ''; editor.style.pointerEvents = '';
+            if (pg && pg !== d.active) goPage(pg, ref);
             if (save && ref && v !== editText(ref)) mutate(() => setEntry(ref, v));
           }
           editor.addEventListener('keydown', (e) => {
@@ -536,21 +576,26 @@
             else if (e.key === 'Escape') { endEdit(false); wrap.focus(); updateSel(); }
             e.stopPropagation();
           });
-          editor.addEventListener('input', () => { fx.value = editor.value; });
+          editor.addEventListener('input', () => { fx.value = editor.value; pt = null; paintPt(); });
+          fx.addEventListener('input', () => { pt = null; paintPt(); });
           editor.addEventListener('blur', () => endEdit(true));
           let fxRefT = null, fxOrig = '';
-          const fxCommit = () => { const ref = fxRefT; fxRefT = null; if (ref && fx.value !== fxOrig) { const v = fx.value; mutate(() => setEntry(ref, v)); } };
-          fx.addEventListener('focus', () => { fxRefT = refOf(a.c, a.r); fxOrig = fx.value; });
+          const fxCommit = () => { const ref = fxRefT, pg = fxPage; fxRefT = null; fxPage = null; pt = null; paintPt(); if (pg && pg !== d.active) goPage(pg, ref); if (ref && fx.value !== fxOrig) { const v = fx.value; mutate(() => setEntry(ref, v)); } };
+          fx.addEventListener('focus', () => { fxRefT = refOf(a.c, a.r); fxPage = d.active; fxOrig = fx.value; pt = null; });
           fx.addEventListener('blur', () => { fxCommit(); fx.value = editText(refOf(a.c, a.r)); });
           fx.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') { e.preventDefault(); fxCommit(); stepTo(0, 1); wrap.focus(); }
-            else if (e.key === 'Escape') { fx.value = fxOrig; fxRefT = null; wrap.focus(); }
+            else if (e.key === 'Escape') { fx.value = fxOrig; const pg = fxPage, ref = fxRefT; fxRefT = null; fxPage = null; pt = null; paintPt(); if (pg && pg !== d.active) goPage(pg, ref); wrap.focus(); }
             e.stopPropagation();
           });
 
           /* --- 마우스/키보드 --- */
           let dragging = false;
           host.addEventListener('mousedown', (e) => {
+            const pcell = e.button === 0 && e.target.closest('td');
+            if (pcell && !e.target.closest('.fbtn') && canPoint()) { // 수식 입력 중: 클릭한 셀(드래그하면 범위)을 참조로 삽입
+              e.preventDefault(); const q = { c: +pcell.dataset.c, r: +pcell.dataset.r }; ptDrag = q; insertRef(norm(q, q)); return;
+            }
             if (editing) endEdit(true); // 선택을 바꾸기 전에 먼저 편집 내용을 확정
             selectImg(null);
             if (e.target.classList.contains('rz')) return startResize(e);
@@ -560,8 +605,8 @@
             else if (t.dataset.row != null) { const r = +t.dataset.row; a = { c: 0, r }; b = { c: d.cols - 1, r }; updateSel(); wrap.focus(); }
             else if (t.dataset.all) { a = { c: 0, r: 0 }; b = { c: d.cols - 1, r: d.rows - 1 }; updateSel(); wrap.focus(); }
           });
-          host.addEventListener('mouseover', (e) => { const t = e.target.closest('td'); if (dragging && t) select(+t.dataset.c, +t.dataset.r, true); });
-          const up = () => (dragging = false); document.addEventListener('mouseup', up);
+          host.addEventListener('mouseover', (e) => { const t = e.target.closest('td'); if (ptDrag && t) insertRef(norm(ptDrag, { c: +t.dataset.c, r: +t.dataset.r })); else if (dragging && t) select(+t.dataset.c, +t.dataset.r, true); });
+          const up = () => { dragging = false; ptDrag = null; }; document.addEventListener('mouseup', up);
           host.addEventListener('dblclick', (e) => { if (e.target.closest('td')) startEdit(); });
           function startResize(e) {
             e.preventDefault(); e.stopPropagation();
@@ -830,7 +875,7 @@
           };
           const ctx = {
             d, col, main, wrap, host, imgLayer, tb, tb2, H, mutate, recalc, buildGrid, rng, eachSel, td, select, setEntry, applyFmt, startEdit, refOf,
-            get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get single() { return a.c === b.c && a.r === b.r; },
+            get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get single() { return a.c === b.c && a.r === b.r; }, pointingOK: () => canPoint(), get editPageId() { return originPage(); },
             clearUndo() { undo = []; redo = []; }, resetView() { undo = []; redo = []; selImg = null; a = { c: 0, r: 0 }; b = { c: 0, r: 0 }; buildGrid(); recalc(); renderImages(); select(0, 0); }, get colEls() { return colEls; }, updateSel,
           };
           App.sheetExt.forEach((fn) => fn(ctx));
