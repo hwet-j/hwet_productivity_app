@@ -159,7 +159,10 @@
     let cur = App.load('cur.' + key, null);
     if (!col.find(cur)) cur = col.items[0].id;
     root.innerHTML = '<div class="split"><aside></aside><section class="pane-main"></section></div>';
-    const side = root.querySelector('aside'), main = root.querySelector('.pane-main');
+    const side = root.querySelector('aside'), main = root.querySelector('.pane-main'), split = root.querySelector('.split');
+    const applyList = () => split.classList.toggle('list-hidden', !!App.pref.get('list', false));
+    const toggleList = () => { App.pref.set('list', !App.pref.get('list', false)); applyList(); };
+    App.sidebarToggle = toggleList; applyList();
     const list = App.listPane(side, col, {
       icon, getCur: () => cur,
       onSelect: (it) => show(it.id),
@@ -173,6 +176,11 @@
     function show(id) {
       cur = id; App.save('cur.' + key, id);
       open(main, col.find(id), () => list.render());
+      const head = main.querySelector('.head');
+      if (head) {
+        const b = document.createElement('button'); b.className = 'tbtn panel-toggle'; b.title = '목록 패널 열기/닫기 (Ctrl+\\)'; b.setAttribute('aria-label', '목록 패널 열기/닫기');
+        b.innerHTML = App.icon('sidebar', 18); b.onclick = toggleList; head.prepend(b);
+      }
       list.render();
     }
     show(cur);

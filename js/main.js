@@ -10,9 +10,12 @@
   const setBtn = (id, icon, label) => { document.getElementById(id).innerHTML = `${App.icon(icon, 20)}<span>${label}</span>`; };
   setBtn('btn-palette', 'search', '검색'); setBtn('btn-install', 'install', '설치'); setBtn('btn-theme', 'moon', '테마'); setBtn('btn-export', 'download', '백업'); setBtn('btn-import', 'upload', '복원');
   document.getElementById('btn-palette').onclick = () => App.palette();
+  const paintRail = () => { const slim = !!App.pref.get('rail', false); document.body.classList.toggle('rail-slim', slim); setBtn('btn-rail', slim ? 'chevr' : 'chevl', slim ? '펼치기' : '접기'); document.getElementById('btn-rail').title = slim ? '메뉴 펼치기' : '메뉴를 아이콘만 표시'; };
+  document.getElementById('btn-rail').onclick = () => { App.pref.set('rail', !App.pref.get('rail', false)); paintRail(); };
+  paintRail();
   App.go = (id) => { if (location.hash === '#' + id) route(); else location.hash = '#' + id; };
   function route() {
-    App.flushAll(); App.onResize = null;
+    App.flushAll(); App.onResize = null; App.sidebarToggle = null;
     const id = App.views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
     nav.querySelectorAll('.rail-btn').forEach((a) => a.classList.toggle('active', a.dataset.id === id));
     view.innerHTML = ''; document.title = App.views[id].label + ' · ' + App.name;

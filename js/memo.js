@@ -12,8 +12,8 @@
   function render(text, memo) {
     const E = App.esc;
     const inline = (raw) => {
-      let s = E(raw);
-      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      const codes = [];
+      let s = E(raw).replace(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; }); // 코드 안은 변환하지 않음
       s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, al, u) => {
         const src = u.startsWith('img:') ? (memo.assets[u.slice(4)] || '') : /^(https?:\/\/|data:image\/)/.test(u) ? u : '';
         return src ? `<img alt="${al}" src="${src}">` : '';
@@ -21,7 +21,8 @@
       s = s.replace(/\[\[([^\]]+)\]\]/g, (m, t) => `<a class="wiki" data-t="${t}">${t}</a>`);
       s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (/^(https?:\/\/|mailto:)/.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t));
       s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/~~([^~]+)~~/g, '<s>$1</s>');
-      return s.replace(TAG_RE, '$1<span class="tag">#$2</span>');
+      s = s.replace(TAG_RE, '$1<span class="tag">#$2</span>');
+      return s.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[+i]);
     };
     const lines = text.replace(/\r/g, '').split('\n'), out = []; let i = 0, stack = [], ck = 0, para = [];
     const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
@@ -135,6 +136,7 @@
         const trashed = !!m.trashed;
         edit.innerHTML = `
           <div class="mtool">
+            <button data-pane="nav" title="폴더·태그 패널 열기/닫기">${App.icon('sidebar', 18)}</button><button data-pane="list" title="메모 목록 열기/닫기 (Ctrl+\\)">${App.icon('list', 18)}</button><span class="sep"></span>
             ${trashed ? '' : `<button data-f="**" title="굵게 (Ctrl+B)">${App.icon('bold', 16)}</button><button data-f="*" title="기울임 (Ctrl+I)">${App.icon('italic', 16)}</button><button data-f="~~" title="취소선">${App.icon('strike', 16)}</button>
             <button data-p="# " title="제목">${App.icon('heading', 16)}</button><button data-p="- " title="목록">${App.icon('list', 16)}</button><button data-p="1. " title="번호 목록">${App.icon('olist', 16)}</button><button data-p="- [ ] " title="체크리스트">${App.icon('check', 16)}</button><button data-p="> " title="인용">${App.icon('quote', 16)}</button>
             <button data-f="\`" title="코드">${App.icon('code', 16)}</button><button data-a="link" title="링크 (Ctrl+K)">${App.icon('link', 16)}</button><button data-a="img" title="이미지 (붙여넣기도 가능)">${App.icon('image', 16)}</button><button data-a="date" title="오늘 날짜">${App.icon('cal', 16)}</button><button data-a="table" title="표">${App.icon('table', 16)}</button>`}
@@ -229,6 +231,12 @@
         fs.forEach((f) => { const text = f.text.replace(/\r/g, ''); const m = col.add({ text, title: titleOf(text) === '새 메모' ? f.name.replace(/\.\w+$/, '') : titleOf(text), tags: tagsOf(text) }); st.cur = m.id; });
         App.toast(`${fs.length}개의 메모를 가져왔습니다.`); st.view = 'all'; open(st.cur);
       };
+      const appEl = $('.memo-app');
+      const applyPanes = () => { appEl.classList.toggle('nav-hidden', !!App.pref.get('memo.nav', false)); appEl.classList.toggle('list-hidden', !!App.pref.get('memo.list', false)); };
+      const togglePane = (k) => { App.pref.set('memo.' + k, !App.pref.get('memo.' + k, false)); applyPanes(); };
+      App.sidebarToggle = () => { const both = App.pref.get('memo.nav', false) && App.pref.get('memo.list', false); App.pref.set('memo.nav', !both); App.pref.set('memo.list', !both); applyPanes(); };
+      edit.addEventListener('click', (e) => { const b = e.target.closest('[data-pane]'); if (b) togglePane(b.dataset.pane); });
+      applyPanes();
       const first = col.find(st.cur) && inView(col.find(st.cur)) ? st.cur : (visible()[0] || {}).id;
       open(first);
     },

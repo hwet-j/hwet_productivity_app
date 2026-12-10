@@ -232,6 +232,18 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .empty.big{margin:auto}
 
+/* 패널 접기 / 슬림 메뉴 / 집중 모드 */
+.split>aside{transition:none}.split.list-hidden>aside{display:none}
+.memo-app.nav-hidden .memo-nav,.memo-app.list-hidden .memo-list{display:none}
+.panel-toggle{margin-left:-8px;color:var(--muted)}.panel-toggle:hover{color:var(--accent)}
+.focus-exit{display:none;position:fixed;left:14px;bottom:44px;z-index:900;box-shadow:var(--shadow);opacity:.75}.focus-exit:hover{opacity:1}
+body.focus .focus-exit{display:inline-flex}
+body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-list{display:none}
+@media (min-width:761px){
+  body.rail-slim #rail{width:56px}body.rail-slim .rail-btn span{display:none}body.rail-slim .rail-btn{padding:10px 2px}
+  body.rail-slim .brand svg{width:30px;height:30px}body.rail-slim #nav,body.rail-slim .rail-foot{padding-left:7px;padding-right:7px}
+  body.rail-slim .rail-btn.active::before{left:-7px}
+}
 @media (max-width:900px){.memo-app{flex-direction:column;overflow:auto}.memo-nav,.memo-list{width:100%;max-height:220px;border-right:0}.memo-edit{min-height:70vh}.m-split{flex-direction:column}.tiles{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){
   #app{flex-direction:column-reverse}#rail{width:100%;flex-direction:row;padding:0;border-top:1px solid rgba(255,255,255,.08)}

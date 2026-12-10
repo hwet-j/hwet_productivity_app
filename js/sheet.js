@@ -348,7 +348,7 @@
           const fxRef = $('.fx-ref'), fx = $('.fx-val'), stat = $('.stat');
           title.value = d.title; title.oninput = () => { d.title = title.value; col.touch(d); refreshList(); };
 
-          let a = { c: 0, r: 0 }, b = { c: 0, r: 0 }, editing = false, shown = new Set(), selCells = [], eng = null, tbody, colEls = [];
+          let a = { c: 0, r: 0 }, b = { c: 0, r: 0 }, editing = false, editRef = null, shown = new Set(), selCells = [], eng = null, tbody, colEls = [];
           let undo = [], redo = [], clip = null, selImg = null;
           const editor = document.createElement('input'); editor.className = 'cell-editor'; editor.style.display = 'none'; wrap.appendChild(editor);
           const td = (c, r) => tbody.rows[r].cells[c + 1];
@@ -458,14 +458,15 @@
             editor.style.left = tr.left - wr.left + wrap.scrollLeft + 'px'; editor.style.top = tr.top - wr.top + wrap.scrollTop + 'px';
             editor.style.width = Math.max(tr.width, 120) + 'px'; editor.style.height = tr.height + 'px';
             editor.value = initial ?? editText(refOf(a.c, a.r));
+            editRef = refOf(a.c, a.r); // 편집 시작한 셀을 기억 (이후 선택이 바뀌어도 이 셀에 저장)
             editing = true; editor.focus();
             if (initial == null) editor.setSelectionRange(editor.value.length, editor.value.length);
           }
           function endEdit(save) {
             if (!editing) return; editing = false;
             const v = editor.value; editor.style.display = 'none';
-            const ref = refOf(a.c, a.r);
-            if (save && v !== editText(ref)) mutate(() => setEntry(ref, v));
+            const ref = editRef; editRef = null;
+            if (save && ref && v !== editText(ref)) mutate(() => setEntry(ref, v));
           }
           editor.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') { e.preventDefault(); endEdit(true); select(a.c, a.r + 1); wrap.focus(); }
@@ -475,15 +476,20 @@
           });
           editor.addEventListener('input', () => { fx.value = editor.value; });
           editor.addEventListener('blur', () => endEdit(true));
+          let fxRefT = null, fxOrig = '';
+          const fxCommit = () => { const ref = fxRefT; fxRefT = null; if (ref && fx.value !== fxOrig) { const v = fx.value; mutate(() => setEntry(ref, v)); } };
+          fx.addEventListener('focus', () => { fxRefT = refOf(a.c, a.r); fxOrig = fx.value; });
+          fx.addEventListener('blur', () => { fxCommit(); fx.value = editText(refOf(a.c, a.r)); });
           fx.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); const ref = refOf(a.c, a.r), v = fx.value; if (v !== editText(ref)) mutate(() => setEntry(ref, v)); select(a.c, a.r + 1); wrap.focus(); }
-            else if (e.key === 'Escape') { fx.value = editText(refOf(a.c, a.r)); wrap.focus(); }
+            if (e.key === 'Enter') { e.preventDefault(); fxCommit(); select(a.c, a.r + 1); wrap.focus(); }
+            else if (e.key === 'Escape') { fx.value = fxOrig; fxRefT = null; wrap.focus(); }
             e.stopPropagation();
           });
 
           /* --- 마우스/키보드 --- */
           let dragging = false;
           host.addEventListener('mousedown', (e) => {
+            if (editing) endEdit(true); // 선택을 바꾸기 전에 먼저 편집 내용을 확정
             selectImg(null);
             if (e.target.classList.contains('rz')) return startResize(e);
             const t = e.target.closest('td,th'); if (!t) return;

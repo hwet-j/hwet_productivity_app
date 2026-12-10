@@ -2,6 +2,16 @@
 (function () {
   App.name = 'Folio';
   App.creators = {};
+  // 화면 설정(패널 접힘 등)은 동기 저장되는 localStorage에 보관 (새로고침 직전에도 유실되지 않음)
+  App.pref = {
+    get: (k, d) => { try { const v = localStorage.getItem('office-ui:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: (k, v) => { try { localStorage.setItem('office-ui:' + k, JSON.stringify(v)); } catch (e) { /* 무시 */ } },
+  };
+  App.sidebarToggle = null; // 현재 화면의 보조 패널 토글 (화면이 등록)
+  App.focusMode = (on) => {
+    const b = document.body; const v = on === undefined ? !b.classList.contains('focus') : on;
+    b.classList.toggle('focus', v); App.toast(v ? '집중 모드: Ctrl+Shift+\\ 로 해제합니다.' : '집중 모드를 해제했습니다.');
+  };
 
   /* 라인 아이콘 (24px 격자, stroke 기반) */
   const P = {
@@ -54,6 +64,8 @@
     minus: '<path d="M4 12h16"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.5-.8 1.2-1.6-.4-1 .1-2.4 1.5-2.4H17a4 4 0 0 0 4-4c0-5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
     rowplus: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><path d="M12 15v6M9 18h6"/>',
+    sidebar: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>',
+    focus: '<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>',
     sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   };
   App.icon = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -90,6 +102,8 @@
       if (App.creators[v]) c.push({ label: l, hint: '만들기', icon: 'plus', run: () => { const it = App.creators[v](); App.save('cur.' + { docs: 'docs', sheet: 'sheets', slides: 'decks', memo: 'memo' }[v], it.id); App.go(v); }, hay: l + ' new' });
     });
     c.push({ label: '할 일 추가하기', hint: '만들기', icon: 'tasks', run: () => { App.go('tasks'); setTimeout(() => { const i = document.querySelector('input[name=text]'); i && i.focus(); }, 60); }, hay: '할 일 추가 task' });
+    c.push({ label: '집중 모드 전환 (모든 패널 숨김)', hint: '보기', icon: 'focus', run: () => App.focusMode(), hay: '집중 모드 패널 숨김 focus' });
+    c.push({ label: '목록 패널 열기/닫기', hint: '보기', icon: 'sidebar', run: () => App.sidebarToggle && App.sidebarToggle(), hay: '사이드바 목록 패널 접기 펴기' });
     c.push({ label: '테마 전환 (라이트/다크)', hint: '설정', icon: 'moon', run: () => document.getElementById('btn-theme').click(), hay: '테마 다크 라이트 dark' });
     c.push({ label: '데이터 백업 내보내기', hint: '설정', icon: 'download', run: () => document.getElementById('btn-export').click(), hay: '백업 내보내기 export' });
     c.push({ label: '백업 파일 복원', hint: '설정', icon: 'upload', run: () => document.getElementById('btn-import').click(), hay: '복원 가져오기 import' });
@@ -142,6 +156,11 @@
     shown = search(); draw(); input.focus();
   };
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); App.palette(); }
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); App.palette(); }
+    else if (mod && (e.key === '\\' || e.code === 'Backslash')) { e.preventDefault(); if (e.shiftKey) App.focusMode(); else if (App.sidebarToggle) App.sidebarToggle(); }
   });
+  const fe = document.createElement('button');
+  fe.className = 'btn focus-exit'; fe.innerHTML = App.icon('sidebar', 16) + '패널 보기'; fe.title = '집중 모드 해제 (Ctrl+Shift+\\)';
+  fe.onclick = () => App.focusMode(false); document.body.appendChild(fe);
 })();
