@@ -58,25 +58,25 @@
   }
 
   App.views.slides = {
-    label: '프레젠테이션', icon: '🎞️',
+    label: '슬라이드', icon: 'slides',
     mount(root) {
       App.fileView(root, {
-        key: 'decks', col, icon: '🎞️',
+        key: 'decks', col, icon: App.icon('slides', 16),
         ensure: () => ({ title: '첫 프레젠테이션', slides: [Object.assign(newSlide('title'), { title: '나만의 프레젠테이션', body: '<div>슬라이드를 클릭해 바로 편집하세요</div>' }), newSlide('content')] }),
         open(main, deck, refreshList) {
           let idx = Math.min(App.load('cur.slideidx.' + deck.id, 0), deck.slides.length - 1);
           main.innerHTML = `
-            <div class="head"><input class="title-input" placeholder="프레젠테이션 제목"><div class="grow"></div>
-              <button class="btn primary" data-a="play">▶ 발표</button></div>
+            <div class="head"><input class="title-input" placeholder="제목 없는 슬라이드"><div class="grow"></div>
+              <button class="btn primary" data-a="play">${App.icon('play', 14)}발표</button></div>
             <div class="toolbar">
-              <button class="tbtn wide" data-a="add">＋ 내용 슬라이드</button><button class="tbtn wide" data-a="addt">＋ 제목 슬라이드</button>
-              <button class="tbtn wide" data-a="dup">복제</button><button class="tbtn" data-a="up" title="위로">↑</button><button class="tbtn" data-a="down" title="아래로">↓</button>
+              <button class="tbtn wide" data-a="add">${App.icon('plus', 15)}내용 슬라이드</button><button class="tbtn wide" data-a="addt">${App.icon('plus', 15)}제목 슬라이드</button>
+              <button class="tbtn wide" data-a="dup">복제</button><button class="tbtn" data-a="up" title="위로 이동">↑</button><button class="tbtn" data-a="down" title="아래로 이동">↓</button>
               <button class="tbtn wide" data-a="del">삭제</button><span class="sep"></span>
               <span class="tlabel">테마</span><span class="swatches"></span><span class="sep"></span>
-              <button class="tbtn wide" data-a="list">• 글머리</button><button class="tbtn wide" data-a="img">🖼 이미지</button>
+              <button class="tbtn wide" data-a="list">${App.icon('list', 16)}글머리 기호</button><button class="tbtn wide" data-a="img">${App.icon('image', 16)}이미지</button>
             </div>
             <div class="slides-body"><div class="thumbs"></div><div class="canvas"></div></div>
-            <div class="statusbar"><span class="cnt"></span><span class="grow"></span><span>발표 중: ←/→ 이동, Esc 종료</span></div>`;
+            <div class="statusbar"><span class="cnt"></span><span class="grow"></span><span>발표 중 ←/→ 이동 · Esc 종료</span></div>`;
           const title = main.querySelector('.title-input'), thumbs = main.querySelector('.thumbs'), canvas = main.querySelector('.canvas'), cnt = main.querySelector('.cnt');
           title.value = deck.title; title.oninput = () => { deck.title = title.value; col.touch(deck); refreshList(); };
 
@@ -112,7 +112,7 @@
             dup: () => { deck.slides.splice(idx + 1, 0, Object.assign(JSON.parse(JSON.stringify(deck.slides[idx])), { id: App.uid() })); idx++; },
             up: () => { if (idx > 0) { [deck.slides[idx - 1], deck.slides[idx]] = [deck.slides[idx], deck.slides[idx - 1]]; idx--; } },
             down: () => { if (idx < deck.slides.length - 1) { [deck.slides[idx + 1], deck.slides[idx]] = [deck.slides[idx], deck.slides[idx + 1]]; idx++; } },
-            del: () => { if (deck.slides.length === 1) return App.toast('마지막 슬라이드는 삭제할 수 없습니다'); deck.slides.splice(idx, 1); idx = Math.min(idx, deck.slides.length - 1); },
+            del: () => { if (deck.slides.length === 1) return App.toast('마지막 슬라이드는 삭제할 수 없습니다.'); deck.slides.splice(idx, 1); idx = Math.min(idx, deck.slides.length - 1); },
             list: () => { const s = deck.slides[idx]; s.body = s.body.includes('<ul') ? s.body.replace(/<\/?(ul|li)[^>]*>/g, (m) => (m.startsWith('</li') ? '<br>' : '')) : '<ul>' + (s.body.replace(/<[^>]+>/g, '').trim() ? '<li>' + s.body.replace(/<[^>]+>/g, '').trim() + '</li>' : '<li><br></li>') + '</ul>'; },
           };
           main.querySelector('[data-a=img]').onclick = async () => {
@@ -130,5 +130,6 @@
       });
     },
   };
+  App.creators.slides = () => col.add();
   App.order.push('slides');
 })();

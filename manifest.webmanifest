@@ -1,13 +1,13 @@
 {
-  "name": "나의 오피스",
-  "short_name": "나의 오피스",
-  "description": "문서·스프레드시트·프레젠테이션·할 일·메모·캘린더를 한 곳에서, 오프라인으로",
+  "name": "Folio",
+  "short_name": "Folio",
+  "description": "문서, 시트, 슬라이드, 메모를 한 곳에서. 오프라인으로 동작하는 개인 작업 공간.",
   "lang": "ko",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f5f6f8",
-  "theme_color": "#2563eb",
+  "background_color": "#f7f6f3",
+  "theme_color": "#161618",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

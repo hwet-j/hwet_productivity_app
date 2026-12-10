@@ -37,9 +37,9 @@
     try {
       if (db) {
         const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k);
-        tx.onerror = () => App.toast('저장에 실패했습니다. 저장 공간을 확인하세요.');
+        tx.onerror = () => App.toast('저장하지 못했습니다. 저장 공간을 확인해 주세요.');
       } else localStorage.setItem(PREFIX + k, JSON.stringify(v));
-    } catch (e) { App.toast('저장 공간이 부족합니다. 백업 후 오래된 항목을 삭제하세요.'); }
+    } catch (e) { App.toast('저장 공간이 부족합니다. 백업 후 오래된 항목을 정리해 주세요.'); }
   };
   App.dump = () => Object.fromEntries(mem);
   App.restoreAll = async (data) => {
@@ -89,7 +89,7 @@
   });
   App.pickImage = () => new Promise((res) => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
-    i.onchange = () => i.files[0] && App.readImage(i.files[0]).then(res).catch(() => App.toast('이미지를 읽을 수 없습니다'));
+    i.onchange = () => i.files[0] && App.readImage(i.files[0]).then(res).catch(() => App.toast('이미지를 읽을 수 없습니다.'));
     i.click();
   });
 
@@ -131,7 +131,7 @@
   /* 왼쪽 목록 패널 */
   App.listPane = (el, col, o) => {
     el.classList.add('list-pane');
-    el.innerHTML = '<div class="lp-head"><button class="btn primary lp-new">＋ 새로 만들기</button></div><div class="lp-items"></div>';
+    el.innerHTML = '<div class="lp-head"><button class="btn primary lp-new">' + App.icon('plus', 16) + '새로 만들기</button></div><div class="lp-items"></div>';
     const box = el.querySelector('.lp-items');
     const render = () => {
       const q = ((o.query && o.query()) || '').toLowerCase();
@@ -139,14 +139,14 @@
       col.items.filter((it) => !q || (o.search ? o.search(it) : it.title || '').toLowerCase().includes(q)).forEach((it) => {
         const d = document.createElement('div');
         d.className = 'lp-item' + (it.id === o.getCur() ? ' active' : '');
-        d.innerHTML = `<span class="lp-icon">${o.icon || ''}</span><span class="lp-title">${App.esc(it.title || '제목 없음')}</span><button class="lp-del" title="삭제">✕</button>`;
-        d.onclick = (e) => {
-          if (e.target.closest('.lp-del')) { if (confirm(`"${it.title || '제목 없음'}"을(를) 삭제할까요?`)) o.onDelete(it); }
+        d.innerHTML = `<span class="lp-icon">${o.icon || ''}</span><span class="lp-title">${App.esc(it.title || '제목 없음')}</span><button class="lp-del" title="삭제">${App.icon('x', 15)}</button>`;
+        d.onclick = async (e) => {
+          if (e.target.closest('.lp-del')) { if (await App.confirm(`"${it.title || '제목 없음'}" 항목을 삭제합니다.\n되돌릴 수 없습니다.`, { title: '삭제', ok: '삭제', danger: true })) o.onDelete(it); }
           else o.onSelect(it);
         };
         box.appendChild(d);
       });
-      if (!box.children.length) box.innerHTML = '<div class="empty">항목이 없습니다</div>';
+      if (!box.children.length) box.innerHTML = '<div class="empty">항목이 없습니다.</div>';
     };
     el.querySelector('.lp-new').onclick = o.onNew;
     render();

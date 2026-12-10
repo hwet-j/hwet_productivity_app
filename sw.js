@@ -1,8 +1,8 @@
 /* 서비스 워커: 앱 파일을 캐시해 오프라인에서도 실행. 파일을 수정하면 VERSION을 올리세요. */
-const VERSION = 'v4';
+const VERSION = 'v6';
 const CACHE = 'my-office-' + VERSION;
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/common.js', 'js/home.js', 'js/docs.js', 'js/sheet.js', 'js/slides.js', 'js/tasks.js', 'js/memo.js', 'js/calendar.js', 'js/main.js',
+  'js/common.js', 'js/ui.js', 'js/home.js', 'js/docs.js', 'js/sheet.js', 'js/slides.js', 'js/tasks.js', 'js/memo.js', 'js/calendar.js', 'js/main.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -1,17 +1,21 @@
-/* 라우터, 테마, 백업/복원, PWA */
+/* Folio — 라우터, 테마, 백업/복원, PWA */
 (async function () {
   await App.ready;
   const nav = document.getElementById('nav'), view = document.getElementById('view');
   App.order.forEach((id) => {
     const v = App.views[id], a = document.createElement('a');
-    a.href = '#' + id; a.className = 'rail-btn'; a.dataset.id = id; a.innerHTML = `${v.icon}<span>${v.label}</span>`;
+    a.href = '#' + id; a.className = 'rail-btn'; a.dataset.id = id; a.innerHTML = `${App.icon(v.icon, 20)}<span>${v.label}</span>`;
     nav.appendChild(a);
   });
+  const setBtn = (id, icon, label) => { document.getElementById(id).innerHTML = `${App.icon(icon, 20)}<span>${label}</span>`; };
+  setBtn('btn-palette', 'search', '검색'); setBtn('btn-install', 'install', '설치'); setBtn('btn-theme', 'moon', '테마'); setBtn('btn-export', 'download', '백업'); setBtn('btn-import', 'upload', '복원');
+  document.getElementById('btn-palette').onclick = () => App.palette();
+  App.go = (id) => { if (location.hash === '#' + id) route(); else location.hash = '#' + id; };
   function route() {
     App.flushAll(); App.onResize = null;
     const id = App.views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
     nav.querySelectorAll('.rail-btn').forEach((a) => a.classList.toggle('active', a.dataset.id === id));
-    view.innerHTML = ''; document.title = App.views[id].label + ' · 나의 오피스';
+    view.innerHTML = ''; document.title = App.views[id].label + ' · ' + App.name;
     App.views[id].mount(view);
   }
   addEventListener('hashchange', route);
@@ -19,30 +23,33 @@
 
   const root = document.documentElement;
   root.dataset.theme = localStorage.getItem('office:theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const paintTheme = () => setBtn('btn-theme', root.dataset.theme === 'dark' ? 'sun' : 'moon', root.dataset.theme === 'dark' ? '라이트' : '다크');
+  paintTheme();
   document.getElementById('btn-theme').onclick = () => {
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('office:theme', root.dataset.theme);
+    localStorage.setItem('office:theme', root.dataset.theme); paintTheme();
+    document.querySelector('meta[name=theme-color]').content = '#161618';
   };
 
   /* 백업 v2: 이미지 포함 전체 데이터. v1(구버전) 파일도 복원 가능 */
   document.getElementById('btn-export').onclick = () => {
     App.flushAll();
     App.download(`office-backup-${App.today()}.json`, JSON.stringify({ app: 'my-office', version: 2, data: App.dump() }), 'application/json');
-    App.toast('백업 파일을 저장했습니다');
+    App.toast('백업 파일을 저장했습니다.');
   };
   document.getElementById('btn-import').onclick = async () => {
     const f = await App.pickFile('.json,application/json'); if (!f) return;
     try {
       const j = JSON.parse(f.text);
       if (j.app !== 'my-office' || typeof j.data !== 'object') throw 0;
-      if (!confirm('현재 데이터가 백업 내용으로 대체됩니다. 계속할까요?')) return;
+      if (!(await App.confirm('현재 데이터가 백업 내용으로 대체됩니다.\n계속하시겠습니까?', { title: '백업 복원', ok: '복원', danger: true }))) return;
       const data = {};
       Object.entries(j.data).forEach(([k, v]) => {
         if (j.version === 1) { if (k.startsWith('office:') && k !== 'office:theme') data[k.slice(7)] = JSON.parse(v); }
         else data[k] = v;
       });
       await App.restoreAll(data); location.reload();
-    } catch (e) { App.toast('올바른 백업 파일이 아닙니다'); }
+    } catch (e) { App.toast('올바른 백업 파일이 아닙니다.'); }
   };
 
   /* PWA: 서비스 워커 등록 + 설치 버튼 */
@@ -52,6 +59,6 @@
   let deferred = null; const ib = document.getElementById('btn-install');
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; ib.hidden = false; });
   ib.onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; ib.hidden = true; };
-  addEventListener('appinstalled', () => { ib.hidden = true; App.toast('앱이 설치되었습니다'); });
+  addEventListener('appinstalled', () => { ib.hidden = true; App.toast('앱이 설치되었습니다.'); });
   route();
 })();

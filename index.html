@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>나의 오피스</title>
-<meta name="theme-color" content="#2563eb">
+<title>Folio</title>
+<meta name="description" content="문서, 시트, 슬라이드, 메모를 한 곳에서. 오프라인으로 동작하는 개인 작업 공간.">
+<meta name="theme-color" content="#161618">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -12,20 +13,22 @@
 </head>
 <body>
 <div id="app">
-  <nav id="rail">
-    <div class="brand">나의<br>오피스</div>
+  <nav id="rail" aria-label="주 메뉴">
+    <div class="brand" title="Folio"><svg viewBox="0 0 512 512" aria-label="Folio"><defs><linearGradient id="gb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c7cec"/><stop offset="1" stop-color="#4545c2"/></linearGradient></defs><rect width="512" height="512" rx="116" fill="url(#gb)"/><g fill="#fff"><rect x="166" y="124" width="64" height="264" rx="32"/><rect x="166" y="124" width="196" height="64" rx="32"/><rect x="166" y="222" width="146" height="60" rx="30"/></g></svg></div>
+    <button class="rail-btn" id="btn-palette" title="검색 및 명령 (Ctrl+K)"></button>
     <div id="nav"></div>
     <div class="rail-foot">
-      <button class="rail-btn" id="btn-install" hidden title="앱으로 설치">⬇️<span>앱 설치</span></button>
-      <button class="rail-btn" id="btn-theme" title="테마 전환">🌓<span>테마</span></button>
-      <button class="rail-btn" id="btn-export" title="전체 데이터 백업(JSON)">💾<span>백업</span></button>
-      <button class="rail-btn" id="btn-import" title="백업 파일 복원">📂<span>복원</span></button>
+      <button class="rail-btn" id="btn-install" hidden title="앱으로 설치"></button>
+      <button class="rail-btn" id="btn-theme" title="테마 전환"></button>
+      <button class="rail-btn" id="btn-export" title="전체 데이터 백업(JSON)"></button>
+      <button class="rail-btn" id="btn-import" title="백업 파일 복원"></button>
     </div>
   </nav>
   <main id="view"></main>
 </div>
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <script src="js/common.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/home.js"></script>
 <script src="js/docs.js"></script>
 <script src="js/sheet.js"></script>

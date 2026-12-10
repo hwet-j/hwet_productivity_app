@@ -4,22 +4,22 @@
   const BTN = [
     ['bold', '<b>B</b>', '굵게 (Ctrl+B)'], ['italic', '<i>I</i>', '기울임 (Ctrl+I)'],
     ['underline', '<u>U</u>', '밑줄 (Ctrl+U)'], ['strikeThrough', '<s>S</s>', '취소선'], '|',
-    ['insertUnorderedList', '• 목록', '글머리 기호'], ['insertOrderedList', '1. 목록', '번호 목록'],
-    ['outdent', '⇤', '내어쓰기'], ['indent', '⇥', '들여쓰기'], '|',
-    ['justifyLeft', '⯇', '왼쪽 정렬'], ['justifyCenter', '≡', '가운데 정렬'], ['justifyRight', '⯈', '오른쪽 정렬'], '|',
-    ['createLink', '🔗', '링크'], ['insertHorizontalRule', '―', '구분선'], ['removeFormat', 'Tx', '서식 지우기'],
+    ['insertUnorderedList', App.icon('list', 16), '글머리 기호'], ['insertOrderedList', App.icon('olist', 16), '번호 목록'],
+    ['outdent', App.icon('outdent', 16), '내어쓰기'], ['indent', App.icon('indent', 16), '들여쓰기'], '|',
+    ['justifyLeft', App.icon('alignl', 16), '왼쪽 정렬'], ['justifyCenter', App.icon('alignc', 16), '가운데 정렬'], ['justifyRight', App.icon('alignr', 16), '오른쪽 정렬'], '|',
+    ['createLink', App.icon('link', 16), '링크'], ['insertHorizontalRule', App.icon('minus', 16), '구분선'], ['removeFormat', 'Tx', '서식 지우기'],
   ];
 
   App.views.docs = {
-    label: '문서', icon: '📝',
+    label: '문서', icon: 'doc',
     mount(root) {
       App.fileView(root, {
-        key: 'docs', col, icon: '📝',
+        key: 'docs', col, icon: App.icon('doc', 16),
         ensure: () => ({ title: '시작하기', html: '<h1>나만의 문서</h1><p>여기에 자유롭게 작성하세요. 내용은 이 브라우저에 자동 저장됩니다.</p><ul><li>상단 도구 모음으로 서식을 지정할 수 있어요</li><li>HTML 저장 / 인쇄(PDF)로 내보낼 수 있어요</li></ul>' }),
         open(main, d, refreshList) {
           main.innerHTML = `
-            <div class="head"><input class="title-input" placeholder="문서 제목"><div class="grow"></div>
-              <button class="btn" data-a="html">HTML 저장</button><button class="btn" data-a="print">인쇄 / PDF</button></div>
+            <div class="head"><input class="title-input" placeholder="제목 없는 문서"><div class="grow"></div>
+              <button class="btn" data-a="html">${App.icon('download', 15)}HTML 저장</button><button class="btn" data-a="print">${App.icon('print', 15)}인쇄 / PDF</button></div>
             <div class="toolbar"></div>
             <div class="doc-scroll"><div class="page" contenteditable="true" spellcheck="false"></div></div>
             <div class="statusbar"><span class="wc"></span><span class="grow"></span><span class="saved">자동 저장됨</span></div>`;
@@ -39,8 +39,8 @@
             if (b === '|') { const s = document.createElement('span'); s.className = 'sep'; tb.appendChild(s); return; }
             const el = document.createElement('button'); el.className = 'tbtn'; el.innerHTML = b[1]; el.title = b[2];
             el.onmousedown = (e) => e.preventDefault();
-            el.onclick = () => {
-              if (b[0] === 'createLink') { const u = prompt('링크 주소(URL)'); if (!u) return; if (!/^(https?:|mailto:)/i.test(u)) return App.toast('http(s):// 또는 mailto: 주소만 지원합니다'); document.execCommand('createLink', false, u); }
+            el.onclick = async () => {
+              if (b[0] === 'createLink') { const u = await App.prompt('링크 주소(URL)', 'https://'); if (!u) return; if (!/^(https?:|mailto:)/i.test(u)) return App.toast('http(s):// 또는 mailto: 주소만 사용할 수 있습니다.'); document.execCommand('createLink', false, u); }
               else document.execCommand(b[0], false, null);
               page.focus(); changed();
             };
@@ -53,9 +53,9 @@
             if (range) { const sl = getSelection(); sl.removeAllRanges(); sl.addRange(range); }
             document.execCommand('insertImage', false, src); changed();
           };
-          const ib = document.createElement('button'); ib.className = 'tbtn wide'; ib.textContent = '🖼 이미지'; ib.title = '이미지 삽입 (붙여넣기/끌어놓기도 가능)';
+          const ib = document.createElement('button'); ib.className = 'tbtn wide'; ib.innerHTML = App.icon('image', 16) + '이미지'; ib.title = '이미지 삽입 (붙여넣기/끌어놓기도 가능)';
           ib.onmousedown = (e) => e.preventDefault(); ib.onclick = () => App.pickImage().then(insertImg); tb.appendChild(ib);
-          const isz = sel([['', '이미지 크기'], ['25%', '25%'], ['50%', '50%'], ['75%', '75%'], ['100%', '100%']], 'tsel', (v) => { if (v && picked) { picked.style.width = v; changed(); } else if (v) App.toast('먼저 이미지를 클릭하세요'); });
+          const isz = sel([['', '이미지 크기'], ['25%', '25%'], ['50%', '50%'], ['75%', '75%'], ['100%', '100%']], 'tsel', (v) => { if (v && picked) { picked.style.width = v; changed(); } else if (v) App.toast('먼저 문서의 이미지를 클릭해 선택하세요.'); });
           tb.appendChild(isz);
           page.addEventListener('click', (e) => { page.querySelectorAll('img.picked').forEach((i) => i.classList.remove('picked')); picked = e.target.tagName === 'IMG' ? e.target : null; if (picked) picked.classList.add('picked'); });
           const imgFrom = (dt) => [...(dt.files || [])].find((f) => f.type.startsWith('image/'));
@@ -88,5 +88,6 @@
       });
     },
   };
+  App.creators.docs = () => col.add();
   App.order.push('docs');
 })();

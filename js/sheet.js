@@ -325,10 +325,10 @@
   const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['text', '텍스트']];
 
   App.views.sheet = {
-    label: '스프레드시트', icon: '📊',
+    label: '시트', icon: 'sheet',
     mount(root) {
       App.fileView(root, {
-        key: 'sheets', col, icon: '📊',
+        key: 'sheets', col, icon: App.icon('sheet', 16),
         ensure: () => ({
           title: '예산 예시', cols: 26, rows: 100, images: [], colw: { 0: 120 },
           cells: { A1: '항목', B1: '금액', C1: '비율', A2: '식비', B2: '300000', A3: '교통', B3: '80000', A4: '주거', B4: '700000', A5: '합계', B5: '=SUM(B2:B4)', C2: '=B2/$B$5', C3: '=B3/$B$5', C4: '=B4/$B$5', C5: '=SUM(C2:C4)', A7: '최대 지출', B7: '=INDEX(A2:A4,MATCH(MAX(B2:B4),B2:B4,0))' },
@@ -337,8 +337,8 @@
         open(main, d, refreshList) {
           d.cells = d.cells || {}; d.fmt = d.fmt || {}; d.colw = d.colw || {}; d.images = d.images || []; d.cols = d.cols || 26; d.rows = d.rows || 100;
           main.innerHTML = `
-            <div class="head"><input class="title-input" placeholder="시트 제목"><div class="grow"></div>
-              <button class="btn" data-a="imp">CSV 가져오기</button><button class="btn" data-a="exp">CSV 내보내기</button></div>
+            <div class="head"><input class="title-input" placeholder="제목 없는 시트"><div class="grow"></div>
+              <button class="btn" data-a="imp">${App.icon('upload', 15)}CSV 가져오기</button><button class="btn" data-a="exp">${App.icon('download', 15)}CSV 내보내기</button></div>
             <div class="toolbar stb"></div>
             <div class="fxbar"><span class="fx-ref">A1</span><span class="fx-eq">fx</span><input class="fx-val" spellcheck="false" placeholder="값 또는 =수식"></div>
             <div class="grid-wrap" tabindex="0"><div class="grid-host"></div><div class="img-layer"></div></div>
@@ -584,7 +584,7 @@
           /* --- 구조 편집 (행/열 삽입·삭제, 수식 참조 갱신) --- */
           function structural(kind, n) {
             const idx = kind === 'row' ? a.r : a.c;
-            if (n > 0 && (kind === 'row' ? d.rows >= MAXR : d.cols >= MAXC)) return App.toast('더 이상 추가할 수 없습니다');
+            if (n > 0 && (kind === 'row' ? d.rows >= MAXR : d.cols >= MAXC)) return App.toast('더 이상 추가할 수 없습니다.');
             if (n < 0 && (kind === 'row' ? d.rows <= 1 : d.cols <= 1)) return;
             const mp = (c, r) => (kind === 'row'
               ? (n > 0 ? { c, r: r >= idx ? r + 1 : r } : r === idx ? null : { c, r: r > idx ? r - 1 : r })
@@ -602,7 +602,7 @@
           }
           function sortSel(dir) {
             const g = rng();
-            if (g.r1 === g.r2) return App.toast('정렬할 행 범위를 드래그로 선택하세요 (기준: 활성 셀의 열)');
+            if (g.r1 === g.r2) return App.toast('정렬할 행 범위를 드래그로 선택하세요. 기준은 활성 셀이 있는 열입니다.');
             const rows = []; for (let r = g.r1; r <= g.r2; r++) rows.push(r);
             const key = (r) => eng.val(refOf(a.c, r));
             const sorted = [...rows].sort((x, y) => {
@@ -624,7 +624,7 @@
             let c = a.c - 1; n = 0;
             while (c >= 0 && typeof eng.val(refOf(c, a.r)) === 'number') { c--; n++; }
             if (n) return mutate(() => setEntry(refOf(a.c, a.r), `=SUM(${refOf(c + 1, a.r)}:${refOf(a.c - 1, a.r)})`));
-            App.toast('위쪽 또는 왼쪽에 합계할 숫자가 없습니다');
+            App.toast('위쪽 또는 왼쪽에 합계할 숫자가 없습니다.');
           }
 
           /* --- 이미지 (셀 위에 떠 있는 이미지: 이동/크기 조절/삭제) --- */
@@ -661,18 +661,18 @@
           const sepEl = () => { const s = document.createElement('span'); s.className = 'sep'; tb.appendChild(s); };
           const select_ = (opts, title, fn) => { const s = document.createElement('select'); s.className = 'tsel'; s.title = title; opts.forEach(([v, l, g]) => s.add(new Option(l, v))); s.onchange = () => { fn(s.value); wrap.focus({ preventScroll: true }); }; tb.appendChild(s); return s; };
           const colorIn = (title, def, fn, label) => { const w = document.createElement('label'); w.className = 'tcolor-wrap'; w.title = title; w.innerHTML = `<span>${label}</span>`; const i = document.createElement('input'); i.type = 'color'; i.value = def; i.className = 'tcolor'; i.onchange = () => { fn(i.value); wrap.focus({ preventScroll: true }); }; w.appendChild(i); tb.appendChild(w); return i; };
-          const bUndo = btn('↶', '실행 취소 (Ctrl+Z)', doUndo), bRedo = btn('↷', '다시 실행 (Ctrl+Y)', doRedo); sepEl();
+          const bUndo = btn(App.icon('undo', 16), '실행 취소 (Ctrl+Z)', doUndo), bRedo = btn(App.icon('redo', 16), '다시 실행 (Ctrl+Y)', doRedo); sepEl();
           const fsel = document.createElement('select'); fsel.className = 'tsel'; fsel.title = '함수 삽입';
           fsel.add(new Option('fx 함수', ''));
           Object.entries(FN_GROUPS).forEach(([g, list]) => { const og = document.createElement('optgroup'); og.label = g; list.split(' ').forEach((f) => og.appendChild(new Option(f, f))); fsel.appendChild(og); });
           fsel.onchange = () => { if (fsel.value) { const f = fsel.value; fsel.selectedIndex = 0; startEdit('=' + f + '('); } };
           tb.appendChild(fsel);
-          btn('Σ', '자동 합계', autoSum); sepEl();
+          btn(App.icon('sigma', 16), '자동 합계', autoSum); sepEl();
           const bB = btn('<b>B</b>', '굵게 (Ctrl+B)', () => toggleFmt('b')), bI = btn('<i>I</i>', '기울임 (Ctrl+I)', () => toggleFmt('i')), bU = btn('<u>U</u>', '밑줄 (Ctrl+U)', () => toggleFmt('u'));
-          colorIn('글자색', '#dc2626', (v) => applyFmt({ color: v }), 'A'); colorIn('채우기 색', '#fde68a', (v) => applyFmt({ bg: v }), '🎨');
-          btn('∅', '색 지우기', () => applyFmt({ color: undefined, bg: undefined }));
+          colorIn('글자색', '#dc2626', (v) => applyFmt({ color: v }), 'A'); colorIn('채우기 색', '#fde68a', (v) => applyFmt({ bg: v }), App.icon('palette', 16));
+          btn(App.icon('x', 15), '글자·채우기 색 지우기', () => applyFmt({ color: undefined, bg: undefined }));
           sepEl();
-          const bL = btn('⯇', '왼쪽 정렬', () => applyFmt({ al: 'left' })), bC = btn('≡', '가운데 정렬', () => applyFmt({ al: 'center' })), bR = btn('⯈', '오른쪽 정렬', () => applyFmt({ al: 'right' }));
+          const bL = btn(App.icon('alignl', 16), '왼쪽 정렬', () => applyFmt({ al: 'left' })), bC = btn(App.icon('alignc', 16), '가운데 정렬', () => applyFmt({ al: 'center' })), bR = btn(App.icon('alignr', 16), '오른쪽 정렬', () => applyFmt({ al: 'right' }));
           const bd = select_([['', '테두리'], ['all', '모든 테두리'], ['none', '테두리 없음']], '테두리', (v) => { if (v) applyFmt({ bd: v === 'all' }); bd.selectedIndex = 0; });
           sepEl();
           const nfSel = select_(NF, '표시 형식', (v) => applyFmt({ nf: v === 'general' ? undefined : v, dec: undefined }));
@@ -680,8 +680,8 @@
           btn('행＋', '위에 행 삽입', () => structural('row', 1)); btn('행－', '행 삭제', () => structural('row', -1));
           btn('열＋', '왼쪽에 열 삽입', () => structural('col', 1)); btn('열－', '열 삭제', () => structural('col', -1)); sepEl();
           btn('A→Z', '오름차순 정렬 (선택 범위, 활성 셀 열 기준)', () => sortSel(1)); btn('Z→A', '내림차순 정렬', () => sortSel(-1)); sepEl();
-          btn('🖼 이미지', '이미지 삽입 (붙여넣기도 가능)', () => App.pickImage().then(addImage), 'tbtn wide');
-          btn('지우기', '선택 영역 내용 지우기', clearSel, 'tbtn wide');
+          btn(App.icon('image', 16) + '이미지', '이미지 삽입 (붙여넣기도 가능)', () => App.pickImage().then(addImage), 'tbtn wide');
+          btn('내용 지우기', '선택 영역 내용 지우기', clearSel, 'tbtn wide');
           function syncToolbar() {
             const f = d.fmt[refOf(a.c, a.r)] || {};
             bB.classList.toggle('on', !!f.b); bI.classList.toggle('on', !!f.i); bU.classList.toggle('on', !!f.u);
@@ -698,7 +698,7 @@
           };
           $('[data-a=imp]').onclick = async () => {
             const f = await App.pickFile('.csv,text/csv'); if (!f) return;
-            if (!confirm('현재 시트 내용이 가져온 CSV로 대체됩니다. (실행 취소 가능) 계속할까요?')) return;
+            if (!(await App.confirm('현재 시트 내용이 가져온 CSV로 대체됩니다.\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.', { title: 'CSV 가져오기', ok: '가져오기' }))) return;
             mutate(() => {
               d.cells = {}; d.fmt = {};
               const rows = parseCSV(f.text.replace(/^﻿/, '')).slice(0, MAXR);
@@ -712,5 +712,6 @@
       });
     },
   };
+  App.creators.sheet = () => col.add();
   App.order.push('sheet');
 })();
