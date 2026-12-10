@@ -1,10 +1,10 @@
 /* 서비스 워커: 한 버전의 모든 파일을 통째로 캐시(원자적 갱신)해 오프라인에서도 실행.
    파일을 고친 뒤에는 scripts/bump-version.sh <번호> 로 버전을 올리세요. (index.html의 ?v= 와 이 파일의 VERSION이 함께 바뀝니다) */
-const VERSION = '9';
+const VERSION = '10';
 const CACHE = 'folio-v' + VERSION;
 const V = '?v=' + VERSION;
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css' + V,
-  ...['common', 'ui', 'home', 'docs', 'sheet', 'slides', 'tasks', 'memo', 'calendar', 'main'].map((n) => `js/${n}.js${V}`),
+  ...['common', 'ui', 'folders', 'home', 'docs', 'sheet', 'slides', 'tasks', 'memo', 'calendar', 'main'].map((n) => `js/${n}.js${V}`),
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

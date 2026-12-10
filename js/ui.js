@@ -66,6 +66,9 @@
     rowplus: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><path d="M12 15v6M9 18h6"/>',
     sidebar: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>',
     focus: '<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    folderplus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/>',
+    more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
     sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   };
   App.icon = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -76,10 +79,11 @@
     back.innerHTML = inner; document.body.appendChild(back);
     requestAnimationFrame(() => back.classList.add('in'));
     const close = () => { back.classList.remove('in'); document.removeEventListener('keydown', key, true); setTimeout(() => back.remove(), 140); };
-    const key = (e) => onKey(e, close);
+    const key = (e) => { const all = document.querySelectorAll('.overlay'); if (all[all.length - 1] !== back) return; onKey(e, close); };
     document.addEventListener('keydown', key, true);
     return { back, close };
   }
+  App.overlay = overlay;
   App.confirm = (msg, { ok = '확인', danger = false, title = '' } = {}) => new Promise((res) => {
     const { back, close } = overlay(`<div class="dlg" role="dialog" aria-modal="true">${title ? `<h3>${App.esc(title)}</h3>` : ''}<p>${App.esc(msg)}</p><div class="dlg-actions"><button class="btn" data-r="0">취소</button><button class="btn ${danger ? 'danger-fill' : 'primary'}" data-r="1">${App.esc(ok)}</button></div></div>`,
       (e, close) => { if (e.key === 'Escape') { e.stopPropagation(); close(); res(false); } else if (e.key === 'Enter') { e.stopPropagation(); e.preventDefault(); close(); res(true); } });
@@ -112,7 +116,7 @@
   function entries() {
     App.flushAll();
     const out = [];
-    SRC.forEach(([key, view, icon, kind]) => App.load(key, []).filter((i) => !i.trashed).forEach((it) => out.push({ label: it.title || '제목 없음', hint: kind, icon, upd: it.updated || 0, hay: (it.title || '') + ' ' + (view === 'memo' ? (it.text || '') + ' ' + (it.tags || []).join(' ') : ''), run: () => { App.save('cur.' + (key === 'memos' ? 'memo' : key), it.id); App.go(view); } })));
+    SRC.forEach(([key, view, icon, kind]) => App.load(key, []).filter((i) => !i.trashed).forEach((it) => out.push({ label: it.title || '제목 없음', hint: kind + (it.folder && App.folders && App.folders.exists(it.folder) ? ' · ' + App.folders.path(it.folder).join(' / ') : ''), icon, upd: it.updated || 0, hay: (it.title || '') + ' ' + (view === 'memo' ? (it.text || '') + ' ' + (it.tags || []).join(' ') : ''), run: () => { App.save('cur.' + (key === 'memos' ? 'memo' : key), it.id); App.go(view); } })));
     App.load('tasks', []).forEach((t) => out.push({ label: t.text, hint: t.done ? '할 일 · 완료' : '할 일', icon: 'tasks', upd: 0, hay: t.text, run: () => App.go('tasks') }));
     App.load('events', []).forEach((e) => out.push({ label: e.title, hint: `일정 · ${e.date}`, icon: 'calendar', upd: 0, hay: e.title + ' ' + e.date, run: () => App.go('calendar') }));
     return out;

@@ -83,20 +83,20 @@
       col.flush();
       if (!col.items.length) col.add({ text: '# 첫 메모\n\n**마크다운**으로 빠르게 적어보세요 #시작\n\n- [ ] 체크리스트도 됩니다\n- [x] 완료 항목은 미리보기에서 클릭\n\n이미지는 붙여넣기(Ctrl+V)로 넣을 수 있고, `[[메모 제목]]`으로 다른 메모와 연결됩니다.', title: '첫 메모', tags: ['시작'] });
 
-      const st = { view: 'all', tag: null, q: '', sort: App.load('memo.sort', 'updated'), mode: App.load('memo.mode', 'split'), cur: App.load('cur.memo', null) };
+      const st = { view: 'all', tag: null, folder: null, q: '', sort: App.load('memo.sort', 'updated'), mode: App.load('memo.mode', 'split'), cur: App.load('cur.memo', null) };
       root.innerHTML = `
         <div class="memo-app">
           <aside class="memo-nav">
             <button class="btn primary" data-a="new" style="justify-content:center">${App.icon('plus', 16)}새 메모</button>
             <input type="search" class="mq" placeholder="제목, 내용, #태그 검색">
-            <div class="mviews"></div><div class="mtags"></div>
+            <div class="mviews"></div><div class="mfolders"><div class="mt-title"><span>폴더</span><button class="mf-add" title="새 폴더" aria-label="새 폴더">${App.icon('folderplus', 15)}</button></div><div class="mf-tree"></div></div><div class="mtags"></div>
             <div class="mnav-foot"><button class="btn" data-a="exp">${App.icon('download', 15)}전체 내보내기 (.md)</button><button class="btn" data-a="imp">${App.icon('upload', 15)}가져오기 (.md, .txt)</button></div>
           </aside>
           <section class="memo-list"><div class="ml-head"><span class="ml-count"></span><select class="msort"><option value="updated">수정일순</option><option value="created">생성일순</option><option value="title">제목순</option></select></div><div class="ml-items"></div></section>
           <section class="memo-edit"></section>
         </div>`;
       const $ = (s) => root.querySelector(s);
-      const viewsEl = $('.mviews'), tagsEl = $('.mtags'), listEl = $('.ml-items'), edit = $('.memo-edit'), cnt = $('.ml-count');
+      const treeEl = $('.mf-tree'), viewsEl = $('.mviews'), tagsEl = $('.mtags'), listEl = $('.ml-items'), edit = $('.memo-edit'), cnt = $('.ml-count');
       $('.msort').value = st.sort;
 
       const live = () => col.items.filter((m) => !m.trashed);
@@ -107,12 +107,28 @@
         if (m.archived) return false;
         return st.view === 'pinned' ? m.pinned : true;
       };
+      const folderOf = (m) => (m.folder && App.folders.exists(m.folder) ? m.folder : null);
+      const inFolder = (m) => !st.folder || App.folders.subtree(st.folder).includes(folderOf(m));
       const visible = () => {
         const q = st.q.trim().toLowerCase();
-        return col.items.filter((m) => inView(m) && (!st.tag || (m.tags || []).includes(st.tag)) && (!q || (m.text + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q.replace(/^#/, ''))))
+        return col.items.filter((m) => inView(m) && inFolder(m) && (!st.tag || (m.tags || []).includes(st.tag)) && (!q || (m.text + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q.replace(/^#/, ''))))
           .sort((a, b) => (b.pinned - a.pinned) || (st.sort === 'title' ? a.title.localeCompare(b.title, 'ko') : (b[st.sort] || 0) - (a[st.sort] || 0)));
       };
+      function renderTree() {
+        treeEl.innerHTML = '';
+        if (!App.folders.all().length) { treeEl.innerHTML = '<div class="mf-empty">폴더로 메모를 정리해 보세요.</div>'; return; }
+        const all = document.createElement('button'); all.className = 'mv' + (!st.folder ? ' on' : ''); all.innerHTML = `<span class="ml">${App.icon('memo', 16)}모든 폴더</span>`;
+        all.onclick = () => selectFolder(null); treeEl.appendChild(all);
+        App.renderFolderTree(treeEl, {
+          key: 'memos', selected: () => st.folder, onSelect: (id) => selectFolder(id),
+          countOf: (id) => col.items.filter((m) => !m.trashed && !m.archived && folderOf(m) === id).length,
+          onMoveItem: (d, fid) => { const m = col.find(d.id); if (m) moveMemo(m, fid); }, changed: () => { if (st.folder && !App.folders.exists(st.folder)) st.folder = null; renderList(); },
+        });
+      }
+      function selectFolder(id) { st.folder = id; if (st.view === 'trash') st.view = 'all'; renderList(); const v = visible(); if (!v.some((x) => x.id === st.cur)) open(v[0] ? v[0].id : null); }
+      function moveMemo(m, fid) { if (fid) m.folder = fid; else delete m.folder; col.touch(m); col.flush(); if (m.id === st.cur) open(m.id); else renderList(); }
       function renderNav() {
+        renderTree();
         const n = (f) => col.items.filter(f).length;
         viewsEl.innerHTML = [['all', App.icon('memo', 16) + '전체', n((m) => !m.trashed && !m.archived)], ['pinned', App.icon('pin', 16) + '고정', n((m) => !m.trashed && !m.archived && m.pinned)], ['archive', App.icon('archive', 16) + '보관함', n((m) => !m.trashed && m.archived)], ['trash', App.icon('trash', 16) + '휴지통', n((m) => m.trashed)]]
           .map(([v, l, c]) => `<button class="mv${st.view === v ? ' on' : ''}" data-v="${v}"><span class="ml">${l}</span><span class="n">${c}</span></button>`).join('');
@@ -126,6 +142,7 @@
         items.forEach((m) => {
           const d = document.createElement('div'); d.className = 'mcard' + (m.id === st.cur ? ' active' : ''); d.style.borderLeftColor = m.color;
           d.innerHTML = `<div class="mc-top"><b>${m.pinned ? App.icon('pin', 13) + ' ' : ''}${App.esc(m.title || '새 메모')}</b><small>${fmtDate(m.updated)}</small></div><div class="mc-snip">${App.esc(snippet(m.text)) || '<i>내용 없음</i>'}</div>${(m.tags || []).length ? '<div class="mc-tags">' + m.tags.slice(0, 4).map((t) => `<span class="tag">#${App.esc(t)}</span>`).join('') + '</div>' : ''}`;
+          d.draggable = !m.trashed; d.addEventListener('dragstart', (e) => { App._drag = { t: 'item', key: 'memos', id: m.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', m.title); }); d.addEventListener('dragend', () => { App._drag = null; });
           d.onclick = () => open(m.id); listEl.appendChild(d);
         });
         renderNav();
@@ -145,7 +162,7 @@
           </div>
           <div class="mbar">
             ${trashed ? `<button class="btn" data-a="restore">${App.icon('restore', 15)}복원</button><button class="btn danger" data-a="purge">${App.icon('trash', 15)}영구 삭제</button><span class="muted">30일 후 자동으로 삭제됩니다.</span>`
-              : `<span class="swatches"></span><button class="btn" data-a="pin">${App.icon('pin', 15)}${m.pinned ? '고정 해제' : '고정'}</button><button class="btn" data-a="arch">${App.icon('archive', 15)}${m.archived ? '보관 해제' : '보관'}</button><button class="btn" data-a="md">${App.icon('download', 15)}내보내기 (.md)</button><button class="btn danger" data-a="trash">${App.icon('trash', 15)}삭제</button>`}
+              : `<span class="swatches"></span><button class="btn" data-a="folder" title="폴더로 이동">${App.icon('folder', 15)}${App.esc(App.folders.path(folderOf(m)).join(' / ') || '폴더 없음')}</button><button class="btn" data-a="pin">${App.icon('pin', 15)}${m.pinned ? '고정 해제' : '고정'}</button><button class="btn" data-a="arch">${App.icon('archive', 15)}${m.archived ? '보관 해제' : '보관'}</button><button class="btn" data-a="md">${App.icon('download', 15)}내보내기 (.md)</button><button class="btn danger" data-a="trash">${App.icon('trash', 15)}삭제</button>`}
           </div>
           <div class="mbody m-${st.mode}"><textarea class="mtext" spellcheck="false" placeholder="여기에 입력하세요. 마크다운과 #태그를 지원합니다." ${trashed ? 'readonly' : ''}></textarea><div class="mprev"></div></div>
           <div class="statusbar"><span class="cc"></span><span class="grow"></span><span>만든 날 ${new Date(m.created).toLocaleDateString('ko-KR')} · 수정 ${new Date(m.updated).toLocaleString('ko-KR')}</span></div>`;
@@ -179,6 +196,7 @@
           img: () => App.pickImage().then(insertImage),
           date: () => { const [s, e] = sel(); put(s, e, App.today()); },
           table: () => { const [s, e] = sel(); put(s, e, '\n| 제목1 | 제목2 | 제목3 |\n| --- | --- | --- |\n| | | |\n'); },
+          folder: async () => { const r = await App.pickFolder(m.folder); if (r !== undefined) moveMemo(m, r); },
           pin: () => { m.pinned = !m.pinned; col.touch(m); open(m.id); },
           arch: () => { m.archived = !m.archived; col.touch(m); App.toast(m.archived ? '보관함으로 이동했습니다.' : '보관함에서 꺼냈습니다.'); next(); },
           trash: () => { m.trashed = Date.now(); col.touch(m); App.toast('휴지통으로 이동했습니다. 30일간 보관됩니다.'); next(); },
@@ -214,10 +232,11 @@
       }
       const toMd = (m) => m.text.replace(/\(img:(\w+)\)/g, (x, id) => `(${m.assets[id] || ''})`);
       function create() {
-        st.view = st.view === 'trash' || st.view === 'archive' ? 'all' : st.view;
-        const m = col.add({ text: st.tag ? '' : '', title: '새 메모' }); st.q = ''; $('.mq').value = ''; open(m.id); edit.querySelector('textarea').focus();
+        st.view = st.view === 'trash' || st.view === 'archive' ? 'all' : st.view; st.tag = null;
+        const m = col.add(Object.assign({ text: '', title: '새 메모' }, st.folder ? { folder: st.folder } : {})); st.q = ''; $('.mq').value = ''; open(m.id); edit.querySelector('textarea').focus();
       }
       $('[data-a=new]').onclick = create;
+      $('.mf-add').onclick = async () => { const n = await App.prompt(st.folder ? `"${App.folders.path(st.folder).join(' / ')}" 안에 만들 폴더 이름` : '새 폴더 이름', '', { placeholder: '예: 업무' }); if (n && n.trim()) { const f = App.folders.add(n, st.folder); if (f) { const op = App.pref.get('fold.open', {}); if (st.folder) op[st.folder] = true; App.pref.set('fold.open', op); renderList(); } } };
       $('.mq').oninput = (e) => { st.q = e.target.value; renderList(); };
       $('.msort').onchange = (e) => { st.sort = e.target.value; App.save('memo.sort', st.sort); renderList(); };
       viewsEl.onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; st.view = b.dataset.v; st.tag = null; renderList(); const v = visible(); if (!visible().some((x) => x.id === st.cur)) open(v[0] ? v[0].id : null); };
