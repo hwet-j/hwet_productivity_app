@@ -38,7 +38,7 @@
       }
       return g;
     }
-    const target = () => { const g = X.rng(); return g.c1 === g.c2 && g.r1 === g.r2 ? region(g.c1, g.r1) : g; };
+    const target = () => (X.single && !(d.merges.some((m) => m.c1 === X.a.c && m.r1 === X.a.r)) ? region(X.a.c, X.a.r) : X.rng());
     X.region = region; X.target = target;
     const tableAt = (c, r) => d.tables.find((t) => inR(t, c, r));
     const dv = (c, r) => { const ref = refOf(c, r); return display(X.eng.val(ref), d.fmt[ref]); };
@@ -101,6 +101,7 @@
 
     /* ---- 정렬 (여러 기준) ---- */
     function sortRange(g, keys) {
+      if (d.merges.some((m) => overlap(m, g))) return App.toast('병합된 셀이 있어 정렬할 수 없습니다. 병합을 해제한 뒤 시도하세요.');
       const rows = []; for (let r = g.r1; r <= g.r2; r++) rows.push(r);
       const val = (r, c) => X.eng.val(refOf(c, r));
       const sorted = [...rows].sort((x, y) => {

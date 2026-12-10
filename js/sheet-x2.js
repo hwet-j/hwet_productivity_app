@@ -22,6 +22,16 @@
         }
       });
     });
+    H.paint2.push((ref, p, v, f) => {
+      const m = d.merges.find((x) => x.c1 === p.c && x.r1 === p.r && (x.c2 > x.c1 || x.r2 > x.r1)); if (!m) return '';
+      const e = { t: 0, b: 0, l: 0, r: 0 };
+      for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) {
+        const q = d.fmt[refOf(c, r)]; if (!q) continue;
+        if (r === m.r1 && (q.bt || q.bd)) e.t = 1; if (r === m.r2 && (q.bb || q.bd)) e.b = 1; if (c === m.c1 && (q.bl || q.bd)) e.l = 1; if (c === m.c2 && (q.br || q.bd)) e.r = 1;
+      }
+      const sh = []; if (e.t) sh.push('inset 0 1px 0 0 #333'); if (e.b) sh.push('inset 0 -1px 0 0 #333'); if (e.l) sh.push('inset 1px 0 0 0 #333'); if (e.r) sh.push('inset -1px 0 0 0 #333');
+      return sh.length ? 'box-shadow:' + sh.join(',') + ';' : 'box-shadow:none;';
+    });
     H.fix = (c, r) => { const m = mergeAt(c, r); return m && (m.c1 !== c || m.r1 !== r) ? { c: m.c1, r: m.r1 } : null; };
     H.step = (c, r, dc, dr) => {
       const m0 = mergeAt(c, r); let nc = c + dc, nr = r + dr;
@@ -29,8 +39,10 @@
       const m = mergeAt(nc, nr); if (m) { nc = m.c1; nr = m.r1; }
       return { c: nc, r: nr };
     };
-    const doMerge = () => {
+    const doMerge = async () => {
       const g = X.rng(); if (g.c1 === g.c2 && g.r1 === g.r2) return App.toast('병합할 셀을 두 개 이상 드래그로 선택하세요.');
+      let others = 0; X.eachSel((c, r, ref) => { if ((c !== g.c1 || r !== g.r1) && d.cells[ref] !== undefined && d.cells[ref] !== '') others++; });
+      if (others && !(await App.confirm(`왼쪽 위 셀의 값만 남고 나머지 ${others}개 셀의 값은 지워집니다.\n병합할까요?`, { title: '셀 병합', ok: '병합' }))) return;
       mutate(() => {
         d.merges = d.merges.filter((m) => !overlap(m, g)); d.merges.push({ c1: g.c1, r1: g.r1, c2: g.c2, r2: g.r2 });
         X.eachSel((c, r, ref) => { if (c !== g.c1 || r !== g.r1) delete d.cells[ref]; });
@@ -41,7 +53,7 @@
     sep();
     tbtn(App.icon('merge', 16) + '병합 ▾', '선택한 셀을 하나로 합치기', (r) => menu(r, [
       { label: '셀 병합', icon: 'merge', run: doMerge },
-      { label: '가운데 맞춤 병합 (제목용)', icon: 'alignc', run: () => { doMerge(); X.applyFmt({ al: 'center' }); } },
+      { label: '가운데 맞춤 병합 (제목용)', icon: 'alignc', run: async () => { await doMerge(); if (mergeAt(X.a.c, X.a.r)) X.applyFmt({ al: 'center' }); } },
       { label: '병합 해제', icon: 'x', run: doUnmerge },
     ]));
 

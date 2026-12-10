@@ -319,3 +319,11 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 .sheet-chart .ih{display:none;position:absolute;right:2px;bottom:2px;width:12px;height:12px;background:var(--accent);border-radius:3px;cursor:nwse-resize}.sheet-chart.sel .ih{display:block}
 .findbar{display:flex;align-items:center;gap:6px;padding:6px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}.findbar[hidden]{display:none}.findbar input:not([type=checkbox]){width:160px}
 .grid td.fz-b{border-bottom:2px solid var(--line2)}.grid td.fz-r{border-right:2px solid var(--line2)}
+
+/* ---- 시트 탭 ---- */
+.sheet-tabs{display:flex;align-items:center;gap:4px;padding:0 10px;height:36px;background:var(--panel2);border-top:1px solid var(--line);flex:none}
+.stabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:thin;min-width:0}
+.stab{border:0;background:none;padding:6px 14px;border-radius:8px 8px 0 0;cursor:pointer;color:var(--muted);white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis;font:inherit;font-size:13px;position:relative}
+.stab:hover{background:var(--panel);color:var(--text)}.stab.active{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:inset 0 -2px 0 var(--accent)}
+.stab.over{outline:2px dashed var(--accent)}.stab.dragging{opacity:.5}
+.stab-add{border:0;background:none;width:28px;height:28px;border-radius:7px;cursor:pointer;color:var(--muted);font-size:16px}.stab-add:hover{background:var(--panel);color:var(--accent)}

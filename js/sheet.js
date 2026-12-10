@@ -23,6 +23,7 @@
       if (/\s/.test(ch)) { i++; continue; }
       const rest = s.slice(i); let m;
       if (rest.startsWith('#REF!')) { t.push({ t: 'err', v: '#REF!' }); i += 5; continue; }
+      if ((m = /^(?:'((?:[^']|'')+)'|([A-Za-z0-9_\u00C0-\uFFFF.]+))!/.exec(rest))) { t.push({ t: 'sheet', v: m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2] }); i += m[0].length; continue; }
       if ((m = /^(\d+(\.\d+)?|\.\d+)/.exec(rest))) { t.push({ t: 'num', v: parseFloat(m[0]) }); i += m[0].length; continue; }
       if (ch === '"') {
         let j = i + 1, str = '';
@@ -212,6 +213,11 @@
       if (!t) throw '#ERR!';
       if (t.t === 'err') throw t.v;
       if (t.t === 'num' || t.t === 'str') return () => t.v;
+      if (t.t === 'sheet') {
+        const a = tk[p++]; if (!a || a.t !== 'ref') throw '#ERR!';
+        if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(a.v, e.v, t.v); }
+        return (c) => c.cell(a.v, t.v);
+      }
       if (t.t === 'ref') {
         if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(t.v, e.v); }
         return (c) => c.cell(t.v);
@@ -247,15 +253,19 @@
   };
   const isErr = (v) => typeof v === 'string' && /^#[A-Z0\/!?]+$/.test(v);
 
-  function engine(cells, fmts) {
+  function engine(cells, fmts, other) {
     const memo = new Map(), stack = new Set();
     const ctx = {
-      cell(ref) { const v = val(ref); if (isErr(v)) throw v; return v; },
-      range(a, b) {
+      cell(ref, sheet) {
+        let v;
+        if (sheet != null) { const o = other && other(sheet); if (!o) throw '#REF!'; v = o.val(ref); } else v = val(ref);
+        if (isErr(v)) throw v; return v;
+      },
+      range(a, b, sheet) {
         const A = parseRef(a.replace(/\$/g, '')), B = parseRef(b.replace(/\$/g, ''));
         if (!A || !B) throw '#REF!';
         const out = [], c1 = Math.min(A.c, B.c), c2 = Math.max(A.c, B.c), r1 = Math.min(A.r, B.r), r2 = Math.max(A.r, B.r);
-        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push(ctx.cell(refOf(c, r)));
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push(ctx.cell(refOf(c, r), sheet));
         out.w = c2 - c1 + 1; out.h = r2 - r1 + 1; return out;
       },
     };
@@ -276,6 +286,16 @@
     }
     return { val };
   }
+  /* 통합 문서: 시트(탭)별 엔진을 묶어 `시트이름!A1` 참조를 계산 */
+  function makeBook(d) {
+    const engs = new Map(), find = (n) => d.pages.find((p) => p.name.toLowerCase() === String(n).toLowerCase());
+    const get = (pg) => {
+      let e = engs.get(pg.id);
+      if (!e) { const src = pg.id === d.active ? d : pg; e = engine(src.cells || {}, src.fmt || {}, (n) => { const q = find(n); return q ? get(q) : null; }); engs.set(pg.id, e); }
+      return e;
+    };
+    return get(d.pages.find((p) => p.id === d.active));
+  }
   function display(v, f) {
     if (v === '' || v == null) return '';
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
@@ -294,11 +314,26 @@
   App.sheetEngine = { engine, display, FN_GROUPS };
 
   /* 수식 안의 셀 참조 변환 (채우기/붙여넣기/행·열 삽입 삭제) */
+  const SHEET_PFX = "(?:'(?:[^']|'')+'|[A-Za-z0-9_\\u00C0-\\uFFFF.]+)!";
+  const quoteSheet = (n) => (/^[A-Za-z0-9_À-￿.]+$/.test(n) && !/^\d/.test(n) ? n : "'" + n.replace(/'/g, "''") + "'");
+  // fn(c, r, 절대열, 절대행, 시트이름|null) → {c,r[,sn]} | null(=#REF!) | false(변경 없음)
   function mapRefs(src, fn) {
-    return src.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(/(?<![A-Za-z0-9_$.])(\$?)([A-Za-z]{1,2})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, ca, cl, ra, rw) => {
-      const o = fn(colIdx(cl.toUpperCase()), +rw - 1, !!ca, !!ra);
-      return o ? ca + colName(o.c) + ra + (o.r + 1) : '#REF!';
-    }))).join('');
+    const re = new RegExp(`(?<![A-Za-z0-9_$.'])(${SHEET_PFX})?(\\$?)([A-Za-z]{1,2})(\\$?)(\\d+)(?![A-Za-z0-9_(])`, 'g');
+    return src.split(/("[^"]*")/).map((part, i) => {
+      if (i % 2) return part;
+      let prevEnd = -1, prevSn = null;
+      return part.replace(re, (m, pfx, ca, cl, ra, rw, off) => {
+        let sn = null, inherited = false;
+        if (pfx) { sn = pfx.slice(0, -1); if (sn[0] === "'") sn = sn.slice(1, -1).replace(/''/g, "'"); }
+        else if (off > 0 && part[off - 1] === ':' && prevEnd === off - 1) { sn = prevSn; inherited = true; }
+        prevEnd = off + m.length; prevSn = sn;
+        const o = fn(colIdx(cl.toUpperCase()), +rw - 1, !!ca, !!ra, sn);
+        if (o === false) return m;
+        if (!o) return '#REF!';
+        const head = inherited ? '' : o.sn === undefined ? pfx || '' : o.sn ? quoteSheet(o.sn) + '!' : '';
+        return head + ca + colName(o.c) + ra + (o.r + 1);
+      });
+    }).join('');
   }
   const shiftFormula = (raw, dc, dr) => (typeof raw === 'string' && raw[0] === '='
     ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar) => { const nc = ac ? c : c + dc, nr = ar ? r : r + dr; return nc < 0 || nr < 0 || nc >= MAXC || nr >= MAXR ? null : { c: nc, r: nr }; })
@@ -325,7 +360,7 @@
   App.regType({ key: 'sheets', view: 'sheet', icon: 'sheet', label: '시트', col });
   const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['text', '텍스트']];
 
-  App.sheetLib = { refOf, colName, parseRef, display, shiftFormula, MAXR, MAXC };
+  App.sheetLib = { refOf, colName, parseRef, display, shiftFormula, mapRefs, MAXR, MAXC };
   App.sheetExt = []; // 확장 기능(sheet-x.js)이 등록
 
   App.views.sheet = {
@@ -340,6 +375,8 @@
         }),
         open(main, d, refreshList) {
           d.cells = d.cells || {}; d.fmt = d.fmt || {}; d.colw = d.colw || {}; d.images = d.images || []; d.cols = d.cols || 26; d.rows = d.rows || 100;
+          if (!d.pages || !d.pages.length) { d.pages = [{ id: App.uid(), name: '시트1' }]; d.active = d.pages[0].id; }
+          if (!d.pages.some((p) => p.id === d.active)) d.active = d.pages[0].id;
           d.tables = d.tables || []; d.merges = d.merges || []; d.cf = d.cf || []; d.valid = d.valid || []; d.charts = d.charts || []; d.freeze = d.freeze || { r: 0, c: 0 };
           main.innerHTML = `
             <div class="head"><input class="title-input" placeholder="제목 없는 시트"><div class="grow"></div>
@@ -358,7 +395,14 @@
           const H = { pre: [], paint: [], paint2: [], post: [], refs: [], grid: [], recalc: [], sel: [], struct: [], step: null, fix: null };
           const editor = document.createElement('input'); editor.className = 'cell-editor'; editor.style.display = 'none'; wrap.appendChild(editor);
           const td = (c, r) => tbody.rows[r].cells[c + 1];
-          const rng = () => ({ c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c), r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r) });
+          const rng = () => {
+            const g = { c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c), r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r) };
+            for (let ch = d.merges.length > 0; ch;) { // 선택 영역이 병합 셀의 일부를 걸치면 병합 전체로 확장
+              ch = false;
+              d.merges.forEach((m) => { if (m.c1 <= g.c2 && m.c2 >= g.c1 && m.r1 <= g.r2 && m.r2 >= g.r1 && (m.c1 < g.c1 || m.c2 > g.c2 || m.r1 < g.r1 || m.r2 > g.r2)) { g.c1 = Math.min(g.c1, m.c1); g.c2 = Math.max(g.c2, m.c2); g.r1 = Math.min(g.r1, m.r1); g.r2 = Math.max(g.r2, m.r2); ch = true; } });
+            }
+            return g;
+          };
           const eachSel = (fn) => { const g = rng(); for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) fn(c, r, refOf(c, r)); };
 
           /* --- 그리드 생성 --- */
@@ -397,7 +441,7 @@
             if (s !== '' || Object.keys(f).length) shown.add(ref);
           }
           function recalc() {
-            eng = engine(d.cells, d.fmt);
+            eng = makeBook(d);
             H.pre.forEach((fn) => fn());
             const refs = new Set([...shown, ...Object.keys(d.cells), ...Object.keys(d.fmt)]);
             H.refs.forEach((fn) => fn().forEach((x) => refs.add(x)));
@@ -411,7 +455,7 @@
             const g = rng();
             for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const t = td(c, r); t.classList.add('sel'); selCells.push(t); }
             td(a.c, a.r).classList.add('active');
-            const ref = refOf(a.c, a.r), one = g.c1 === g.c2 && g.r1 === g.r2;
+            const ref = refOf(a.c, a.r), one = a.c === b.c && a.r === b.r;
             fxRef.textContent = one ? ref : `${refOf(g.c1, g.r1)}:${refOf(g.c2, g.r2)}`;
             if (document.activeElement !== fx && !editing) fx.value = editText(ref);
             const vals = []; let n = 0;
@@ -436,9 +480,9 @@
           };
 
           /* --- 변경 / 실행 취소 --- */
-          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze });
+          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze, pages: d.pages.length > 1 ? d.pages : undefined });
           function mutate(fn) { undo.push(snap()); if (undo.length > 60) undo.shift(); redo = []; fn(); col.touch(d); recalc(); }
-          function restore(s) { Object.assign(d, JSON.parse(s)); buildGrid(); col.touch(d); recalc(); }
+          function restore(s) { const o = JSON.parse(s); if (!o.pages) delete o.pages; Object.assign(d, o); buildGrid(); col.touch(d); recalc(); }
           const doUndo = () => { if (undo.length) { redo.push(snap()); restore(undo.pop()); } };
           const doRedo = () => { if (redo.length) { undo.push(snap()); restore(redo.pop()); } };
 
@@ -558,7 +602,7 @@
           function copySel(e) {
             const g = rng(), cells = [], fmts = [];
             for (let r = g.r1; r <= g.r2; r++) { const cr = [], fr = []; for (let c = g.c1; c <= g.c2; c++) { cr.push(d.cells[refOf(c, r)] ?? ''); fr.push(d.fmt[refOf(c, r)] ? { ...d.fmt[refOf(c, r)] } : null); } cells.push(cr); fmts.push(fr); }
-            clip = { text: tsv(), cells, fmts, c: g.c1, r: g.r1 };
+            clip = { text: tsv(), cells, fmts, c: g.c1, r: g.r1, merges: d.merges.filter((m) => m.c1 >= g.c1 && m.c2 <= g.c2 && m.r1 >= g.r1 && m.r2 <= g.r2).map((m) => ({ c1: m.c1 - g.c1, c2: m.c2 - g.c1, r1: m.r1 - g.r1, r2: m.r2 - g.r1 })) };
             e.preventDefault(); e.clipboardData.setData('text/plain', clip.text);
           }
           wrap.addEventListener('copy', (e) => { if (!editing) copySel(e); });
@@ -571,6 +615,9 @@
             mutate(() => {
               if (clip && clip.text === text) {
                 const dc = a.c - clip.c, dr = a.r - clip.r;
+                const dest = { c1: a.c, r1: a.r, c2: a.c + clip.cells[0].length - 1, r2: a.r + clip.cells.length - 1 };
+                d.merges = d.merges.filter((m) => !(m.c1 <= dest.c2 && m.c2 >= dest.c1 && m.r1 <= dest.r2 && m.r2 >= dest.r1));
+                (clip.merges || []).forEach((m) => d.merges.push({ c1: m.c1 + a.c, c2: m.c2 + a.c, r1: m.r1 + a.r, r2: m.r2 + a.r }));
                 clip.cells.forEach((row, i) => row.forEach((raw, j) => {
                   const c = a.c + j, r = a.r + i; if (c >= MAXC || r >= MAXR) return; grow(c, r);
                   const ref = refOf(c, r), v = shiftFormula(raw, dc, dr);
@@ -616,7 +663,12 @@
               : (n > 0 ? { c: c >= idx ? c + 1 : c, r } : c === idx ? null : { c: c > idx ? c - 1 : c, r }));
             mutate(() => {
               const nc = {}, nf = {};
-              Object.entries(d.cells).forEach(([ref, raw]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nc[refOf(q.c, q.r)] = typeof raw === 'string' && raw[0] === '=' ? '=' + mapRefs(raw.slice(1), (c, r) => mp(c, r)) : raw; });
+              const myName = (d.pages.find((x) => x.id === d.active) || {}).name || '', same = (sn) => sn === null || String(sn).toLowerCase() === myName.toLowerCase();
+              Object.entries(d.cells).forEach(([ref, raw]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nc[refOf(q.c, q.r)] = typeof raw === 'string' && raw[0] === '=' ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar, sn) => (same(sn) ? mp(c, r) : false)) : raw; });
+              d.pages.forEach((pg) => { // 다른 시트에서 이 시트를 참조하는 수식도 함께 보정
+                if (pg.id === d.active || !pg.cells) return;
+                Object.keys(pg.cells).forEach((k) => { const raw = pg.cells[k]; if (typeof raw === 'string' && raw[0] === '=') pg.cells[k] = '=' + mapRefs(raw.slice(1), (c, r, ac, ar, sn) => (sn !== null && sn.toLowerCase() === myName.toLowerCase() ? mp(c, r) : false)); });
+              });
               Object.entries(d.fmt).forEach(([ref, f]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nf[refOf(q.c, q.r)] = f; });
               d.cells = nc; d.fmt = nf;
               H.struct.forEach((fn) => fn(kind, idx, n));
@@ -629,6 +681,7 @@
           function sortSel(dir) {
             const g = rng();
             if (g.r1 === g.r2) return App.toast('정렬할 행 범위를 드래그로 선택하세요. 기준은 활성 셀이 있는 열입니다.');
+            if (d.merges.some((m) => m.c1 <= g.c2 && m.c2 >= g.c1 && m.r1 <= g.r2 && m.r2 >= g.r1)) return App.toast('병합된 셀이 있어 정렬할 수 없습니다. 병합을 해제한 뒤 시도하세요.');
             const rows = []; for (let r = g.r1; r <= g.r2; r++) rows.push(r);
             const key = (r) => eng.val(refOf(a.c, r));
             const sorted = [...rows].sort((x, y) => {
@@ -777,7 +830,8 @@
           };
           const ctx = {
             d, col, main, wrap, host, imgLayer, tb, tb2, H, mutate, recalc, buildGrid, rng, eachSel, td, select, setEntry, applyFmt, startEdit, refOf,
-            get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get colEls() { return colEls; }, updateSel,
+            get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get single() { return a.c === b.c && a.r === b.r; },
+            clearUndo() { undo = []; redo = []; }, resetView() { undo = []; redo = []; selImg = null; a = { c: 0, r: 0 }; b = { c: 0, r: 0 }; buildGrid(); recalc(); renderImages(); select(0, 0); }, get colEls() { return colEls; }, updateSel,
           };
           App.sheetExt.forEach((fn) => fn(ctx));
           buildGrid(); recalc(); renderImages(); select(0, 0); wrap.focus({ preventScroll: true });
