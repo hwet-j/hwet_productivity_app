@@ -3,6 +3,7 @@
   const W = 960, H = 540;
   const THEMES = [['#ffffff', '#1f2937'], ['#111827', '#f9fafb'], ['#1d4ed8', '#ffffff'], ['#065f46', '#ffffff'], ['#5b21b6', '#ffffff'], ['#fef3c7', '#78350f']];
   const col = App.collection('decks', () => ({ title: '제목 없는 프레젠테이션', slides: [newSlide('title')] }));
+  App.regType({ key: 'decks', view: 'slides', icon: 'slides', label: '슬라이드', col });
   function newSlide(layout, from) {
     const t = from ? [from.bg, from.fg] : THEMES[0];
     return layout === 'title'

@@ -322,6 +322,7 @@
 
   /* ---------- UI ---------- */
   const col = App.collection('sheets', () => ({ title: '제목 없는 시트', cells: {}, fmt: {}, colw: {}, images: [], cols: 26, rows: 100 }));
+  App.regType({ key: 'sheets', view: 'sheet', icon: 'sheet', label: '시트', col });
   const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['text', '텍스트']];
 
   App.views.sheet = {

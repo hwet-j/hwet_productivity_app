@@ -128,6 +128,10 @@
   window.addEventListener('pagehide', App.flushAll);
   document.addEventListener('visibilitychange', () => { if (document.hidden) App.flushAll(); });
 
+  /* 폴더에 함께 담기는 파일 종류 (문서·시트·슬라이드) */
+  App.fileTypes = [];
+  App.regType = (t) => { if (!App.fileTypes.some((x) => x.key === t.key)) App.fileTypes.push(t); };
+
   /* 왼쪽 목록 패널: 폴더 트리 + 항목 (드래그 앤 드롭 / 우클릭 / 검색) */
   App.listPane = (el, col, o) => {
     el.classList.add('list-pane');
@@ -135,33 +139,34 @@
       <div class="lp-target" hidden></div><div class="lp-search"><input type="search" placeholder="이름으로 검색"></div><div class="lp-items"></div>`;
     const box = el.querySelector('.lp-items'), tg = el.querySelector('.lp-target');
     let target = null, q = '';
-    const F = App.folders, folderOf = (it) => (it.folder && F.exists(it.folder) ? it.folder : null);
-    const itemsOf = (fid) => col.items.filter((it) => folderOf(it) === (fid || null));
-    const moveItem = (it, fid) => { if (fid) it.folder = fid; else delete it.folder; col.touch(it); col.flush(); render(); if (o.onMoved) o.onMoved(it); };
-    const removeItem = async (it) => { if (await App.confirm(`"${it.title || '제목 없음'}" 항목을 삭제합니다.\n되돌릴 수 없습니다.`, { title: '삭제', ok: '삭제', danger: true })) o.onDelete(it); };
+    const F = App.folders, TY = () => App.fileTypes, tyOf = (it) => it._ty, folderOf = (it) => (it.folder && F.exists(it.folder) ? it.folder : null);
+    const all = () => { const out = []; TY().forEach((t) => t.col.items.forEach((it) => { out.push(Object.defineProperty(it, '_ty', { value: t, enumerable: false, configurable: true, writable: true })); })); return out.sort((a, b) => (b.updated || 0) - (a.updated || 0)); };
+    const itemsOf = (fid) => all().filter((it) => folderOf(it) === (fid || null));
+    const moveItem = (it, fid) => { if (fid) it.folder = fid; else delete it.folder; tyOf(it).col.touch(it); tyOf(it).col.flush(); render(); if (o.onMoved) o.onMoved(it); };
+    const removeItem = async (it) => { if (await App.confirm(`"${it.title || '제목 없음'}" ${tyOf(it).label}을(를) 삭제합니다.\n되돌릴 수 없습니다.`, { title: '삭제', ok: '삭제', danger: true })) { if (tyOf(it).col === col) o.onDelete(it); else { tyOf(it).col.remove(it.id); render(); } } };
     const moveDialog = async (it) => { const r = await App.pickFolder(it.folder); if (r !== undefined) moveItem(it, r); };
     const rowItem = (it, depth, hint) => {
       const d = document.createElement('div');
-      d.className = 'lp-item' + (it.id === o.getCur() ? ' active' : ''); d.style.paddingLeft = 6 + depth * 14 + 20 + 'px'; d.draggable = true;
-      d.innerHTML = `<span class="lp-icon">${o.icon || ''}</span><span class="lp-title">${App.esc(it.title || '제목 없음')}${hint ? `<small class="lp-hint">${App.esc(hint)}</small>` : ''}</span><button class="lp-act" data-a="mv" title="폴더로 이동" aria-label="폴더로 이동">${App.icon('folder', 15)}</button><button class="lp-del" title="삭제" aria-label="삭제">${App.icon('x', 15)}</button>`;
-      d.onclick = (e) => { const b = e.target.closest('button'); if (!b) return o.onSelect(it); if (b.dataset.a === 'mv') moveDialog(it); else removeItem(it); };
+      d.className = 'lp-item' + (tyOf(it).col === col && it.id === o.getCur() ? ' active' : ''); d.style.paddingLeft = 6 + depth * 14 + 20 + 'px'; d.draggable = true;
+      d.innerHTML = `<span class="lp-icon" title="${tyOf(it).label}">${App.icon(tyOf(it).icon, 16)}</span><span class="lp-title">${App.esc(it.title || '제목 없음')}${hint ? `<small class="lp-hint">${App.esc(hint)}</small>` : ''}</span><button class="lp-act" data-a="mv" title="폴더로 이동" aria-label="폴더로 이동">${App.icon('folder', 15)}</button><button class="lp-del" title="삭제" aria-label="삭제">${App.icon('x', 15)}</button>`;
+      d.onclick = (e) => { const b = e.target.closest('button'); if (!b) { if (tyOf(it).col === col) return o.onSelect(it); App.save('cur.' + tyOf(it).key, it.id); return App.go(tyOf(it).view); } if (b.dataset.a === 'mv') moveDialog(it); else removeItem(it); };
       d.oncontextmenu = (e) => { e.preventDefault(); App.ctxMenu(e.clientX, e.clientY, [{ label: '폴더로 이동…', icon: 'folder', run: () => moveDialog(it) }, '-', { label: '삭제', icon: 'trash', danger: true, run: () => removeItem(it) }]); };
-      d.addEventListener('dragstart', (e) => { App._drag = { t: 'item', key: o.key, id: it.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.title || ''); });
+      d.addEventListener('dragstart', (e) => { App._drag = { t: 'item', key: 'files', id: it.id, ty: tyOf(it).key }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.title || ''); });
       d.addEventListener('dragend', () => { App._drag = null; });
       return d;
     };
-    const total = (fid) => { const ids = new Set(F.subtree(fid)); return col.items.filter((it) => ids.has(folderOf(it))).length; };
+    const total = (fid) => { const ids = new Set(F.subtree(fid)); return all().filter((it) => ids.has(folderOf(it))).length; };
     function render() {
       box.innerHTML = '';
       if (target && !F.exists(target)) target = null;
       if (q) {
         const ql = q.toLowerCase();
-        col.items.filter((it) => (o.search ? o.search(it) : it.title || '').toLowerCase().includes(ql)).forEach((it) => box.appendChild(rowItem(it, -1, F.path(folderOf(it)).join(' / '))));
+        all().filter((it) => (it.title || '').toLowerCase().includes(ql)).forEach((it) => box.appendChild(rowItem(it, -1, F.path(folderOf(it)).join(' / '))));
         if (!box.children.length) box.innerHTML = '<div class="empty">검색 결과가 없습니다.</div>';
       } else {
         App.renderFolderTree(box, {
-          key: o.key, selected: () => target, onSelect: (id) => { target = id; render(); }, itemsOf, renderItem: rowItem, countOf: total,
-          onMoveItem: (d, fid) => { const it = col.find(d.id); if (it) moveItem(it, fid); }, changed: render,
+          key: 'files', selected: () => target, onSelect: (id) => { target = id; render(); }, itemsOf, renderItem: rowItem, countOf: total,
+          onMoveItem: (d, fid) => { const t = TY().find((x) => x.key === d.ty); const it = t && t.col.find(d.id); if (it) { it._ty = t; moveItem(it, fid); } }, changed: render,
         });
         if (!box.children.length) box.innerHTML = '<div class="empty">항목이 없습니다.</div>';
       }
@@ -169,7 +174,13 @@
       tg.hidden = !target; tg.innerHTML = target ? `${App.icon('folder', 14)}<span>새 항목은 <b>${App.esc(path.join(' / '))}</b>에 만들어집니다</span><button title="최상위로" aria-label="최상위로">${App.icon('x', 13)}</button>` : '';
       if (target) tg.querySelector('button').onclick = () => { target = null; render(); };
     }
-    el.querySelector('.lp-new').onclick = () => o.onNew();
+    el.querySelector('.lp-new').onclick = (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      App.ctxMenu(r.left, r.bottom + 4, TY().map((t) => ({ label: `새 ${t.label}`, icon: t.icon, run: () => {
+        if (t.col === col) return o.onNew();
+        const it = t.col.add(target ? { folder: target } : {}); App.save('cur.' + t.key, it.id); App.go(t.view);
+      } })));
+    };
     el.querySelector('.lp-newf').onclick = async () => {
       const n = await App.prompt(target ? `"${F.path(target).join(' / ')}" 안에 만들 폴더 이름` : '새 폴더 이름', '', { placeholder: '예: 2026 사업계획' });
       if (n === null || !n.trim()) return;

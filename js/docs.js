@@ -1,6 +1,7 @@
 /* 문서 편집기 */
 (function () {
   const col = App.collection('docs', () => ({ title: '제목 없는 문서', html: '<p><br></p>' }));
+  App.regType({ key: 'docs', view: 'docs', icon: 'doc', label: '문서', col });
   const BTN = [
     ['bold', '<b>B</b>', '굵게 (Ctrl+B)'], ['italic', '<i>I</i>', '기울임 (Ctrl+I)'],
     ['underline', '<u>U</u>', '밑줄 (Ctrl+U)'], ['strikeThrough', '<s>S</s>', '취소선'], '|',
