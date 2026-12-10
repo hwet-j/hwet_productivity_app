@@ -15,7 +15,16 @@ python3 -m http.server 8000    # http://localhost:8000
 정적 파일뿐이라 GitHub Pages 같은 곳에 올려 https 주소로 접속하면 휴대폰에서도 설치할 수 있습니다
 (iOS Safari: 공유 → 홈 화면에 추가).
 
-> 앱 파일을 수정했다면 `sw.js`의 `VERSION`을 올려야 설치된 앱에 반영됩니다.
+> 앱 파일을 수정해 배포할 때는 반드시 버전을 올리세요.
+>
+> ```bash
+> scripts/bump-version.sh 10   # index.html의 ?v= 와 sw.js의 VERSION을 함께 변경
+> ```
+>
+> 모든 파일이 한 버전 단위로 캐시되어 예전 파일과 새 파일이 섞이지 않습니다. 새 버전이 활성화되면 앱이 한 번 자동으로 새로고침됩니다.
+>
+> **화면이 비어 보일 때:** 앱이 오류 안내와 *앱 파일 캐시 초기화* 버튼을 보여 줍니다. 문서·메모 등 작성한 데이터는 지워지지 않습니다.
+> (수동으로는 개발자 도구 → Application → Service Workers *Unregister*, Cache Storage 삭제. **IndexedDB는 삭제하지 마세요.**)
 
 ## 기능
 

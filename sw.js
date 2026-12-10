@@ -1,28 +1,28 @@
-/* 서비스 워커: 앱 파일을 캐시해 오프라인에서도 실행. 파일을 수정하면 VERSION을 올리세요. */
-const VERSION = 'v8';
-const CACHE = 'my-office-' + VERSION;
-const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/common.js', 'js/ui.js', 'js/home.js', 'js/docs.js', 'js/sheet.js', 'js/slides.js', 'js/tasks.js', 'js/memo.js', 'js/calendar.js', 'js/main.js',
+/* 서비스 워커: 한 버전의 모든 파일을 통째로 캐시(원자적 갱신)해 오프라인에서도 실행.
+   파일을 고친 뒤에는 scripts/bump-version.sh <번호> 로 버전을 올리세요. (index.html의 ?v= 와 이 파일의 VERSION이 함께 바뀝니다) */
+const VERSION = '9';
+const CACHE = 'folio-v' + VERSION;
+const V = '?v=' + VERSION;
+const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css' + V,
+  ...['common', 'ui', 'home', 'docs', 'sheet', 'slides', 'tasks', 'memo', 'calendar', 'main'].map((n) => `js/${n}.js${V}`),
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  // cache:'reload' — 브라우저 HTTP 캐시를 거치지 않고 항상 서버의 최신 파일을 받음 (전부 성공해야 설치됨)
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('my-office-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => (k.startsWith('my-office-') || k.startsWith('folio-')) && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
-// 캐시 우선 + 백그라운드 갱신(다음 실행 때 새 버전 반영)
+// 현재 버전의 캐시에서만 응답 → 서로 다른 버전의 파일이 섞이지 않음
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const hit = await cache.match(req, { ignoreSearch: true });
-    const net = fetch(req).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
-    if (hit) { e.waitUntil(net); return hit; }
-    const res = await net;
-    if (res) return res;
-    if (req.mode === 'navigate') return (await cache.match('index.html')) || Response.error();
-    return Response.error();
+    const hit = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
+    if (hit) return hit;
+    if (req.mode === 'navigate') return (await cache.match('index.html')) || fetch(req);
+    return fetch(req);
   })());
 });

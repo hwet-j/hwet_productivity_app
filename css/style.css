@@ -257,3 +257,4 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
   body.print-doc #app,body.print-doc #view,body.print-doc .split,body.print-doc .pane-main,body.print-doc .doc-scroll{display:block!important;overflow:visible!important;height:auto!important;padding:0!important}
   body.print-doc .page{box-shadow:none;max-width:none;padding:0;border:0}
 }
+.fatal-msg{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 14px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--danger)}
