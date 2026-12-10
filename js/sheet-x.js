@@ -61,14 +61,15 @@
     // 필터로 숨겨진 행
     let hidden = new Set();
     H.recalc.push(() => {
-      hidden.forEach((r) => { const tr = X.td(0, r) && X.td(0, r).parentElement; if (tr) tr.style.display = ''; }); hidden = new Set();
+      const trOf = (r) => { const tb = host.querySelector('tbody'); return tb && tb.rows[r]; };
+      hidden.forEach((r) => { const tr = trOf(r); if (tr) tr.style.display = ''; }); hidden = new Set();
       d.tables.forEach((t) => {
         if (!t.filter || !t.hid) return;
         const cols = Object.keys(t.hid).map(Number).filter((c) => t.hid[c] && t.hid[c].length);
         if (!cols.length) return;
         for (let r = t.r1 + 1; r <= Math.min(t.r2, d.rows - 1); r++) if (cols.some((c) => t.hid[c].includes(dv(c, r)))) hidden.add(r);
       });
-      hidden.forEach((r) => { const tr = X.td(0, r).parentElement; tr.style.display = 'none'; });
+      hidden.forEach((r) => { const tr = trOf(r); if (tr) tr.style.display = 'none'; });
     });
     H.sel.push(() => { const stat = X.main.querySelector('.stat'); if (stat && hidden.size) stat.textContent = `필터 적용 중 · ${hidden.size}개 행 숨김 · ` + stat.textContent; });
 
