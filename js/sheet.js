@@ -667,7 +667,37 @@
           const btn = (html, title, fn, cls = 'tbtn') => { const el = document.createElement('button'); el.className = cls; el.innerHTML = html; el.title = title; el.onmousedown = (e) => e.preventDefault(); el.onclick = () => { fn(); if (!editing) wrap.focus({ preventScroll: true }); }; tb.appendChild(el); return el; };
           const sepEl = () => { const s = document.createElement('span'); s.className = 'sep'; tb.appendChild(s); };
           const select_ = (opts, title, fn) => { const s = document.createElement('select'); s.className = 'tsel'; s.title = title; opts.forEach(([v, l, g]) => s.add(new Option(l, v))); s.onchange = () => { fn(s.value); wrap.focus({ preventScroll: true }); }; tb.appendChild(s); return s; };
-          const colorIn = (title, def, fn, label) => { const w = document.createElement('label'); w.className = 'tcolor-wrap'; w.title = title; w.innerHTML = `<span>${label}</span>`; const i = document.createElement('input'); i.type = 'color'; i.value = def; i.className = 'tcolor'; i.onchange = () => { fn(i.value); wrap.focus({ preventScroll: true }); }; w.appendChild(i); tb.appendChild(w); return i; };
+          const PAL = [
+            ['#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#cccccc', '#d9d9d9', '#efefef', '#f3f3f3', '#ffffff'],
+            ['#e03131', '#f76707', '#f59f00', '#fcc419', '#69db7c', '#2f9e44', '#1098ad', '#1971c2', '#5b5bd6', '#9c36b5'],
+            ['#ffc9c9', '#ffd8a8', '#ffe8cc', '#fff3bf', '#d3f9d8', '#b2f2bb', '#c5f6fa', '#d0ebff', '#dbe4ff', '#eebefa'],
+            ['#c92a2a', '#d9480f', '#e67700', '#5c940d', '#2b8a3e', '#0b7285', '#1864ab', '#364fc7', '#862e9c', '#a61e4d'],
+          ];
+          let palEl = null; const closePal = () => { if (palEl) { palEl.remove(); palEl = null; document.removeEventListener('mousedown', palAway, true); } };
+          const palAway = (e) => { if (palEl && !palEl.contains(e.target) && !e.target.closest('.cpick')) closePal(); };
+          // 셀을 먼저 선택한 뒤 색을 누르면 그 즉시 선택 영역에 적용 (색 버튼은 마지막으로 쓴 색을 바로 다시 적용)
+          const colorIn = (title, prop, def, label) => {
+            let cur = def;
+            const w = document.createElement('span'); w.className = 'cpick';
+            const main = document.createElement('button'); main.className = 'tbtn cmain'; main.title = title + ' 적용'; main.onmousedown = (e) => e.preventDefault();
+            const paint = () => { main.innerHTML = `<span class="cl">${label}</span><i style="background:${cur}"></i>`; };
+            const apply = (v) => { cur = v; paint(); applyFmt({ [prop]: v }); if (!editing) wrap.focus({ preventScroll: true }); };
+            const more = document.createElement('button'); more.className = 'tbtn cmore'; more.title = title + ' 선택'; more.innerHTML = App.icon('chevr', 11); more.onmousedown = (e) => e.preventDefault();
+            main.onclick = () => apply(cur);
+            more.onclick = () => {
+              if (palEl) return closePal();
+              palEl = document.createElement('div'); palEl.className = 'palette';
+              palEl.innerHTML = PAL.map((r) => '<div class="prow">' + r.map((c) => `<button data-c="${c}" title="${c}" style="background:${c}"></button>`).join('') + '</div>').join('') + `<div class="pfoot"><button data-c="">${App.icon('x', 13)} 색 없음</button><label>직접 선택…<input type="color" value="${cur}"></label></div>`;
+              palEl.onmousedown = (e) => { if (!e.target.closest('input')) e.preventDefault(); };
+              palEl.onclick = (e) => { const b = e.target.closest('button[data-c]'); if (!b) return; closePal(); if (b.dataset.c) apply(b.dataset.c); else { applyFmt({ [prop]: undefined }); if (!editing) wrap.focus({ preventScroll: true }); } };
+              palEl.querySelector('input').oninput = (e) => { cur = e.target.value; paint(); applyFmt({ [prop]: cur }); };
+              palEl.querySelector('input').onchange = () => closePal();
+              document.body.appendChild(palEl);
+              const r = w.getBoundingClientRect(); palEl.style.left = Math.min(r.left, innerWidth - palEl.offsetWidth - 8) + 'px'; palEl.style.top = r.bottom + 4 + 'px';
+              document.addEventListener('mousedown', palAway, true);
+            };
+            paint(); w.append(main, more); tb.appendChild(w);
+          };
           const bUndo = btn(App.icon('undo', 16), '실행 취소 (Ctrl+Z)', doUndo), bRedo = btn(App.icon('redo', 16), '다시 실행 (Ctrl+Y)', doRedo); sepEl();
           const fsel = document.createElement('select'); fsel.className = 'tsel'; fsel.title = '함수 삽입';
           fsel.add(new Option('fx 함수', ''));
@@ -676,7 +706,7 @@
           tb.appendChild(fsel);
           btn(App.icon('sigma', 16), '자동 합계', autoSum); sepEl();
           const bB = btn('<b>B</b>', '굵게 (Ctrl+B)', () => toggleFmt('b')), bI = btn('<i>I</i>', '기울임 (Ctrl+I)', () => toggleFmt('i')), bU = btn('<u>U</u>', '밑줄 (Ctrl+U)', () => toggleFmt('u'));
-          colorIn('글자색', '#dc2626', (v) => applyFmt({ color: v }), 'A'); colorIn('채우기 색', '#fde68a', (v) => applyFmt({ bg: v }), App.icon('palette', 16));
+          colorIn('글자색', 'color', '#e03131', 'A'); colorIn('채우기 색', 'bg', '#fff3bf', App.icon('palette', 16));
           btn(App.icon('x', 15), '글자·채우기 색 지우기', () => applyFmt({ color: undefined, bg: undefined }));
           sepEl();
           const bL = btn(App.icon('alignl', 16), '왼쪽 정렬', () => applyFmt({ al: 'left' })), bC = btn(App.icon('alignc', 16), '가운데 정렬', () => applyFmt({ al: 'center' })), bR = btn(App.icon('alignr', 16), '오른쪽 정렬', () => applyFmt({ al: 'right' }));

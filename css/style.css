@@ -286,3 +286,15 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 .mfolders{display:flex;flex-direction:column;gap:2px}.mfolders .mt-title{display:flex;justify-content:space-between;align-items:center}
 .mf-add{border:0;background:none;color:var(--muted);cursor:pointer;display:inline-flex;padding:2px;border-radius:6px}.mf-add:hover{background:var(--panel2);color:var(--accent)}
 .mf-empty{font-size:12px;color:var(--muted);padding:2px 10px}
+
+/* 시트 색상 팔레트 */
+.cpick{display:inline-flex;align-items:center;border-radius:8px}.cpick:hover{background:var(--panel2)}
+.cpick .cmain{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:2px 5px;min-width:26px}
+.cpick .cmain .cl{display:inline-flex;font-weight:700;font-size:13px;line-height:1}.cpick .cmain i{display:block;width:16px;height:4px;border-radius:2px;border:1px solid rgba(0,0,0,.15)}
+.cpick .cmore{padding:2px 1px;min-width:14px;transform:rotate(90deg)}
+.palette{position:fixed;z-index:900;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px}
+.palette .prow{display:flex;gap:4px;margin-bottom:4px}.palette .prow button{width:22px;height:22px;border-radius:5px;border:1px solid rgba(0,0,0,.18);cursor:pointer;padding:0}
+.palette .prow button:hover{transform:scale(1.15);outline:2px solid var(--accent)}
+.palette .pfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px}
+.palette .pfoot button,.palette .pfoot label{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--text);cursor:pointer;padding:4px 6px;border-radius:6px;font:inherit;font-size:12.5px}
+.palette .pfoot button:hover,.palette .pfoot label:hover{background:var(--panel2)}.palette input[type=color]{width:20px;height:20px;padding:0;border:0;background:none}
