@@ -325,6 +325,9 @@
   App.regType({ key: 'sheets', view: 'sheet', icon: 'sheet', label: '시트', col });
   const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['text', '텍스트']];
 
+  App.sheetLib = { refOf, colName, parseRef, display, shiftFormula, MAXR, MAXC };
+  App.sheetExt = []; // 확장 기능(sheet-x.js)이 등록
+
   App.views.sheet = {
     label: '시트', icon: 'sheet',
     mount(root) {
@@ -337,20 +340,22 @@
         }),
         open(main, d, refreshList) {
           d.cells = d.cells || {}; d.fmt = d.fmt || {}; d.colw = d.colw || {}; d.images = d.images || []; d.cols = d.cols || 26; d.rows = d.rows || 100;
+          d.tables = d.tables || []; d.merges = d.merges || []; d.cf = d.cf || []; d.valid = d.valid || []; d.charts = d.charts || []; d.freeze = d.freeze || { r: 0, c: 0 };
           main.innerHTML = `
             <div class="head"><input class="title-input" placeholder="제목 없는 시트"><div class="grow"></div>
               <button class="btn" data-a="imp">${App.icon('upload', 15)}CSV 가져오기</button><button class="btn" data-a="exp">${App.icon('download', 15)}CSV 내보내기</button></div>
-            <div class="toolbar stb"></div>
+            <div class="toolbar stb"></div><div class="toolbar stb stb2"></div>
             <div class="fxbar"><span class="fx-ref">A1</span><span class="fx-eq">fx</span><input class="fx-val" spellcheck="false" placeholder="값 또는 =수식"></div>
             <div class="grid-wrap" tabindex="0"><div class="grid-host"></div><div class="img-layer"></div></div>
             <div class="statusbar"><span class="stat"></span><span class="grow"></span><span class="hint">Ctrl+Z 실행취소 · Ctrl+D/R 채우기 · 열 경계 드래그로 너비 조절</span></div>`;
           const $ = (s) => main.querySelector(s);
-          const title = $('.title-input'), wrap = $('.grid-wrap'), host = $('.grid-host'), imgLayer = $('.img-layer'), tb = $('.stb');
+          const title = $('.title-input'), wrap = $('.grid-wrap'), host = $('.grid-host'), imgLayer = $('.img-layer'), tb = $('.stb'), tb2 = $('.stb2');
           const fxRef = $('.fx-ref'), fx = $('.fx-val'), stat = $('.stat');
           title.value = d.title; title.oninput = () => { d.title = title.value; col.touch(d); refreshList(); };
 
           let a = { c: 0, r: 0 }, b = { c: 0, r: 0 }, editing = false, editRef = null, shown = new Set(), selCells = [], eng = null, tbody, colEls = [];
           let undo = [], redo = [], clip = null, selImg = null;
+          const H = { pre: [], paint: [], paint2: [], post: [], refs: [], grid: [], recalc: [], sel: [], struct: [], step: null, fix: null };
           const editor = document.createElement('input'); editor.className = 'cell-editor'; editor.style.display = 'none'; wrap.appendChild(editor);
           const td = (c, r) => tbody.rows[r].cells[c + 1];
           const rng = () => ({ c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c), r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r) });
@@ -373,23 +378,32 @@
             host.firstChild.style.width = w + 'px';
             tbody = host.querySelector('tbody'); colEls = [...host.querySelectorAll('col')].slice(1);
             shown = new Set(); selCells = [];
+            H.grid.forEach((fn) => fn());
           }
           function paint(ref, p) {
             const t = td(p.c, p.r), f = d.fmt[ref] || {}, v = eng.val(ref), s = display(v, f);
             t.textContent = s;
             let st = '';
+            H.paint.forEach((fn) => { st += fn(ref, p, v, f) || ''; });
             if (f.b) st += 'font-weight:700;'; if (f.i) st += 'font-style:italic;'; if (f.u) st += 'text-decoration:underline;';
             if (f.color) st += `color:${f.color};`; if (f.bg) st += `background:${f.bg};`; if (f.al) st += `text-align:${f.al};`;
-            if (f.bd) st += 'box-shadow:inset 0 0 0 1px #333;';
+            const sh = []; if (f.bd) sh.push('inset 0 0 0 1px #333'); if (f.bt) sh.push('inset 0 1px 0 0 #333'); if (f.bb) sh.push('inset 0 -1px 0 0 #333'); if (f.bl) sh.push('inset 1px 0 0 0 #333'); if (f.br) sh.push('inset -1px 0 0 0 #333');
+            if (sh.length) st += 'box-shadow:' + sh.join(',') + ';';
+            if (f.wrap) st += 'white-space:normal;overflow-wrap:anywhere;text-overflow:clip;';
+            H.paint2.forEach((fn) => { st += fn(ref, p, v, f) || ''; });
             t.style.cssText = st;
             t.className = (typeof v === 'number' ? 'num' : '') + (typeof v === 'string' && isErr(v) ? ' err' : '');
+            H.post.forEach((fn) => fn(t, p.c, p.r, v));
             if (s !== '' || Object.keys(f).length) shown.add(ref);
           }
           function recalc() {
             eng = engine(d.cells, d.fmt);
+            H.pre.forEach((fn) => fn());
             const refs = new Set([...shown, ...Object.keys(d.cells), ...Object.keys(d.fmt)]);
+            H.refs.forEach((fn) => fn().forEach((x) => refs.add(x)));
             shown = new Set(); selCells = [];
             refs.forEach((ref) => { const p = parseRef(ref); if (p && p.c < d.cols && p.r < d.rows) paint(ref, p); });
+            H.recalc.forEach((fn) => fn());
             updateSel();
           }
           function updateSel() {
@@ -409,6 +423,7 @@
             if (rect.top < wr.top + 28) wrap.scrollTop -= wr.top + 28 - rect.top;
             if (rect.right > wr.right) wrap.scrollLeft += rect.right - wr.right + 4;
             if (rect.left < wr.left + 44) wrap.scrollLeft -= wr.left + 44 - rect.left;
+            H.sel.forEach((fn) => fn());
           }
           const editText = (ref) => {
             const raw = d.cells[ref], f = d.fmt[ref] || {};
@@ -421,7 +436,7 @@
           };
 
           /* --- 변경 / 실행 취소 --- */
-          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows });
+          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze });
           function mutate(fn) { undo.push(snap()); if (undo.length > 60) undo.shift(); redo = []; fn(); col.touch(d); recalc(); }
           function restore(s) { Object.assign(d, JSON.parse(s)); buildGrid(); col.touch(d); recalc(); }
           const doUndo = () => { if (undo.length) { redo.push(snap()); restore(undo.pop()); } };
@@ -446,8 +461,10 @@
             if (c >= d.cols && d.cols < MAXC) { d.cols = Math.min(MAXC, c + 6); ch = true; }
             if (ch) { buildGrid(); col.touch(d); recalc(); }
           }
+          const stepTo = (dc, dr) => { const q = H.step ? H.step(a.c, a.r, dc, dr) : { c: a.c + dc, r: a.r + dr }; select(q.c, q.r); };
           function select(c, r, extend) {
             c = Math.max(0, Math.min(MAXC - 1, c)); r = Math.max(0, Math.min(MAXR - 1, r)); grow(c, r);
+            if (H.fix) { const q = H.fix(c, r); if (q) { c = q.c; r = q.r; } }
             if (extend) b = { c, r }; else { a = { c, r }; b = { c, r }; }
             updateSel();
           }
@@ -470,8 +487,8 @@
             if (save && ref && v !== editText(ref)) mutate(() => setEntry(ref, v));
           }
           editor.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); endEdit(true); select(a.c, a.r + 1); wrap.focus(); }
-            else if (e.key === 'Tab') { e.preventDefault(); endEdit(true); select(a.c + (e.shiftKey ? -1 : 1), a.r); wrap.focus(); }
+            if (e.key === 'Enter') { e.preventDefault(); endEdit(true); stepTo(0, 1); wrap.focus(); }
+            else if (e.key === 'Tab') { e.preventDefault(); endEdit(true); stepTo(e.shiftKey ? -1 : 1, 0); wrap.focus(); }
             else if (e.key === 'Escape') { endEdit(false); wrap.focus(); updateSel(); }
             e.stopPropagation();
           });
@@ -482,7 +499,7 @@
           fx.addEventListener('focus', () => { fxRefT = refOf(a.c, a.r); fxOrig = fx.value; });
           fx.addEventListener('blur', () => { fxCommit(); fx.value = editText(refOf(a.c, a.r)); });
           fx.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); fxCommit(); select(a.c, a.r + 1); wrap.focus(); }
+            if (e.key === 'Enter') { e.preventDefault(); fxCommit(); stepTo(0, 1); wrap.focus(); }
             else if (e.key === 'Escape') { fx.value = fxOrig; fxRefT = null; wrap.focus(); }
             e.stopPropagation();
           });
@@ -524,14 +541,15 @@
               return;
             }
             const nav = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[k];
-            if (nav) { e.preventDefault(); const base = ext ? b : a; select(base.c + nav[0], base.r + nav[1], ext); }
-            else if (k === 'Tab') { e.preventDefault(); select(a.c + (ext ? -1 : 1), a.r); }
+            if (nav) { e.preventDefault(); const base = ext ? b : a; const q = H.step ? H.step(base.c, base.r, nav[0], nav[1]) : { c: base.c + nav[0], r: base.r + nav[1] }; select(q.c, q.r, ext); }
+            else if (k === 'Tab') { e.preventDefault(); stepTo(ext ? -1 : 1, 0); }
             else if (k === 'Enter') { e.preventDefault(); if (ext) select(a.c, a.r - 1); else startEdit(); }
             else if (k === 'F2') { e.preventDefault(); startEdit(); }
             else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearSel(); }
             else if (k === 'Home') { e.preventDefault(); select(0, a.r); }
             else if (k === 'PageDown') { e.preventDefault(); select(a.c, a.r + 20); } else if (k === 'PageUp') { e.preventDefault(); select(a.c, a.r - 20); }
             else if (k.length === 1 && !e.altKey) { e.preventDefault(); startEdit(k); }
+            else if (k === 'Process' || e.keyCode === 229) { startEdit(''); } // 한글 등 IME 입력: 편집기로 넘겨 조합을 이어감
           });
           function clearSel() { mutate(() => eachSel((c, r, ref) => delete d.cells[ref])); }
 
@@ -601,6 +619,7 @@
               Object.entries(d.cells).forEach(([ref, raw]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nc[refOf(q.c, q.r)] = typeof raw === 'string' && raw[0] === '=' ? '=' + mapRefs(raw.slice(1), (c, r) => mp(c, r)) : raw; });
               Object.entries(d.fmt).forEach(([ref, f]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nf[refOf(q.c, q.r)] = f; });
               d.cells = nc; d.fmt = nf;
+              H.struct.forEach((fn) => fn(kind, idx, n));
               if (kind === 'row') d.rows += n;
               else { const w = {}; Object.entries(d.colw).forEach(([c, v]) => { const q = mp(+c, 0); if (q) w[q.c] = v; }); d.colw = w; d.cols += n; }
               buildGrid();
@@ -710,7 +729,19 @@
           btn(App.icon('x', 15), '글자·채우기 색 지우기', () => applyFmt({ color: undefined, bg: undefined }));
           sepEl();
           const bL = btn(App.icon('alignl', 16), '왼쪽 정렬', () => applyFmt({ al: 'left' })), bC = btn(App.icon('alignc', 16), '가운데 정렬', () => applyFmt({ al: 'center' })), bR = btn(App.icon('alignr', 16), '오른쪽 정렬', () => applyFmt({ al: 'right' }));
-          const bd = select_([['', '테두리'], ['all', '모든 테두리'], ['none', '테두리 없음']], '테두리', (v) => { if (v) applyFmt({ bd: v === 'all' }); bd.selectedIndex = 0; });
+          const bd = select_([['', '테두리'], ['all', '모든 테두리'], ['outer', '바깥쪽 테두리'], ['top', '위쪽'], ['bottom', '아래쪽'], ['left', '왼쪽'], ['right', '오른쪽'], ['none', '테두리 없음']], '테두리', (v) => { if (v) applyBorder(v); bd.selectedIndex = 0; });
+          function applyBorder(v) {
+            if (v === 'all') return applyFmt({ bd: true, bt: undefined, bb: undefined, bl: undefined, br: undefined });
+            if (v === 'none') return applyFmt({ bd: undefined, bt: undefined, bb: undefined, bl: undefined, br: undefined });
+            const g = rng();
+            mutate(() => eachSel((c, r, ref) => {
+              const f = Object.assign({}, d.fmt[ref]); delete f.bd;
+              if ((v === 'outer' || v === 'top') && r === g.r1) f.bt = 1; if ((v === 'outer' || v === 'bottom') && r === g.r2) f.bb = 1;
+              if ((v === 'outer' || v === 'left') && c === g.c1) f.bl = 1; if ((v === 'outer' || v === 'right') && c === g.c2) f.br = 1;
+              d.fmt[ref] = f;
+            }));
+          }
+          btn('줄바꿈', '셀 안에서 줄바꿈 (긴 글을 여러 줄로)', () => { const f = d.fmt[refOf(a.c, a.r)] || {}; applyFmt({ wrap: f.wrap ? undefined : 1 }); }, 'tbtn wide');
           sepEl();
           const nfSel = select_(NF, '표시 형식', (v) => applyFmt({ nf: v === 'general' ? undefined : v, dec: undefined }));
           btn('.0←', '소수 자릿수 줄이기', () => changeDec(-1)); btn('.00→', '소수 자릿수 늘리기', () => changeDec(1)); sepEl();
@@ -737,13 +768,18 @@
             const f = await App.pickFile('.csv,text/csv'); if (!f) return;
             if (!(await App.confirm('현재 시트 내용이 가져온 CSV로 대체됩니다.\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.', { title: 'CSV 가져오기', ok: '가져오기' }))) return;
             mutate(() => {
-              d.cells = {}; d.fmt = {};
+              d.cells = {}; d.fmt = {}; d.tables = []; d.merges = []; d.cf = []; d.valid = []; d.charts = []; d.freeze = { r: 0, c: 0 };
               const rows = parseCSV(f.text.replace(/^﻿/, '')).slice(0, MAXR);
               rows.forEach((row, r) => row.slice(0, MAXC).forEach((v, c) => setEntry(refOf(c, r), v)));
               d.rows = Math.max(100, Math.min(MAXR, rows.length + 20)); d.cols = Math.max(26, Math.min(MAXC, Math.max(0, ...rows.map((r) => r.length)) + 4));
               buildGrid();
             });
           };
+          const ctx = {
+            d, col, main, wrap, host, imgLayer, tb, tb2, H, mutate, recalc, buildGrid, rng, eachSel, td, select, setEntry, applyFmt, startEdit, refOf,
+            get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get colEls() { return colEls; }, updateSel,
+          };
+          App.sheetExt.forEach((fn) => fn(ctx));
           buildGrid(); recalc(); renderImages(); select(0, 0); wrap.focus({ preventScroll: true });
         },
       });
