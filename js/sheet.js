@@ -431,7 +431,8 @@
             let st = '';
             H.paint.forEach((fn) => { st += fn(ref, p, v, f) || ''; });
             if (f.b) st += 'font-weight:700;'; if (f.i) st += 'font-style:italic;'; if (f.u) st += 'text-decoration:underline;';
-            if (f.color) st += `color:${f.color};`; if (f.bg) st += `background:${f.bg};`; if (f.al) st += `text-align:${f.al};`;
+            if (f.color) st += `color:${f.color};`; if (f.bg) st += `background:${f.bg};`;
+            if (f.bg && !f.color) { const h = App.hex6(f.bg); if (h) st += `color:${parseInt(h.slice(0, 2), 16) * 0.299 + parseInt(h.slice(2, 4), 16) * 0.587 + parseInt(h.slice(4), 16) * 0.114 > 150 ? '#1f2328' : '#ffffff'};`; } // 채우기 색에 맞춰 글자색 (다크 모드 대비) if (f.al) st += `text-align:${f.al};`;
             const sh = []; if (f.bd) sh.push('inset 0 0 0 1px #333'); if (f.bt) sh.push('inset 0 1px 0 0 #333'); if (f.bb) sh.push('inset 0 -1px 0 0 #333'); if (f.bl) sh.push('inset 1px 0 0 0 #333'); if (f.br) sh.push('inset -1px 0 0 0 #333');
             if (sh.length) st += 'box-shadow:' + sh.join(',') + ';';
             if (f.wrap) st += 'white-space:normal;overflow-wrap:anywhere;text-overflow:clip;';

@@ -409,3 +409,12 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 .ev-dlg{width:min(460px,94vw);display:flex;flex-direction:column;gap:9px;margin-top:0;max-height:80vh;overflow:auto}.ev-dlg h3{margin:0}.ev-dlg .row{display:flex;gap:8px}.ev-dlg .row>label{flex:1;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}.ev-dlg .chk{display:flex;gap:6px;align-items:center;font-size:13px}.ev-dlg .dlg-actions{margin-top:6px}.ev-dlg .btn.danger{color:var(--danger)}
 @media (max-width:900px){.tk-side{width:150px}.tk-detail{position:fixed;right:0;top:0;bottom:0;z-index:100;box-shadow:var(--shadow-lg)}.tk-board{grid-template-columns:1fr}}
 @media (max-width:640px){.tk-wrap{flex-direction:column;overflow:auto}.tk-side{width:100%;flex-direction:row;border-right:0;border-bottom:1px solid var(--line);padding:6px;overflow-x:auto}.tk-group span,.tk-nav small{display:none}.tk-main{overflow:visible}}
+/* ---- 좁은 화면 ---- */
+@media (max-width:700px){
+.toolbar{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;flex:none}.toolbar::-webkit-scrollbar{display:none}.toolbar>*{flex:none;white-space:nowrap}
+.head .btn[data-a]{font-size:0;gap:0;padding-left:9px;padding-right:9px}.head .folder-chip{display:none}.head .title-input{min-width:0;flex:1}
+.slides-body{flex-direction:column}.slides-body .thumbs{width:100%;flex:none;flex-direction:row;height:84px;padding:6px;gap:8px;border-right:0;border-bottom:1px solid var(--line)}.slides-body .thumb{flex:none;zoom:.62}
+.statusbar>span:last-child,.statusbar .hint{display:none}
+.task-add{flex-wrap:wrap}.task-add input[name=text]{flex:1 1 100%}
+}
+.main-stage .sel-el,.sel-box .h,.sel-box .rot{touch-action:none}
