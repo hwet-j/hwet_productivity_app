@@ -560,7 +560,7 @@
             editor.value = initial ?? editText(refOf(a.c, a.r));
             editRef = refOf(a.c, a.r); // 편집 시작한 셀을 기억 (이후 선택이 바뀌어도 이 셀에 저장)
             editPage = d.active; pt = null; editor.style.opacity = ''; editor.style.pointerEvents = '';
-            editing = true; editor.focus();
+            editing = true; enterMode = initial != null; editor.focus(); // 바로 타이핑해 시작하면 방향키가 셀 이동/참조 선택
             if (initial == null) editor.setSelectionRange(editor.value.length, editor.value.length);
           }
           function endEdit(save) {
@@ -571,7 +571,35 @@
             if (pg && pg !== d.active) goPage(pg, ref);
             if (save && ref && v !== editText(ref)) mutate(() => setEntry(ref, v));
           }
+          let enterMode = false;
+          const ARROW = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+          function arrowPoint(dc, dr, extend) { // 방향키로 참조 고르기 (Shift: 범위)
+            const moving = pt && pt.page === d.active && editor.selectionEnd === pt.end;
+            const clamp = (p) => ({ c: Math.max(0, Math.min(d.cols - 1, p.c)), r: Math.max(0, Math.min(d.rows - 1, p.r)) });
+            const from = moving && pt.cur ? pt.cur : a, cur = clamp({ c: from.c + dc, r: from.r + dr }), anchor = extend && moving && pt.anchor ? pt.anchor : cur;
+            insertRef(norm(anchor, cur)); pt.cur = cur; pt.anchor = anchor;
+            td(cur.c, cur.r).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+          function cycleAbs(el) { // F4: A1 → $A$1 → A$1 → $A1
+            const at = el.selectionStart, re = /(\$?)([A-Za-z]{1,2})(\$?)(\d+)/g; let m;
+            while ((m = re.exec(el.value))) {
+              if (at < m.index || at > m.index + m[0].length) continue;
+              const [ca, ra] = { '00': ['$', '$'], 11: ['', '$'], '01': ['$', ''], 10: ['', ''] }[`${m[1] ? 1 : 0}${m[3] ? 1 : 0}`];
+              const txt = ca + m[2].toUpperCase() + ra + m[4];
+              el.value = el.value.slice(0, m.index) + txt + el.value.slice(m.index + m[0].length); el.setSelectionRange(m.index + txt.length, m.index + txt.length);
+              pt = null; paintPt(); if (el === editor) fx.value = el.value; return;
+            }
+          }
+          editor.addEventListener('mousedown', () => { enterMode = false; });
           editor.addEventListener('keydown', (e) => {
+            if (e.key === 'F4') { e.preventDefault(); e.stopPropagation(); cycleAbs(editor); return; }
+            if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); enterMode = !enterMode; return; }
+            if (enterMode && ARROW[e.key] && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              const [dc, dr] = ARROW[e.key];
+              e.preventDefault(); e.stopPropagation();
+              if (canPoint()) return arrowPoint(dc, dr, e.shiftKey);
+              endEdit(true); stepTo(dc, dr); wrap.focus(); return;
+            }
             if (e.key === 'Enter') { e.preventDefault(); endEdit(true); stepTo(0, 1); wrap.focus(); }
             else if (e.key === 'Tab') { e.preventDefault(); endEdit(true); stepTo(e.shiftKey ? -1 : 1, 0); wrap.focus(); }
             else if (e.key === 'Escape') { endEdit(false); wrap.focus(); updateSel(); }
@@ -585,7 +613,8 @@
           fx.addEventListener('focus', () => { fxRefT = refOf(a.c, a.r); fxPage = d.active; fxOrig = fx.value; pt = null; });
           fx.addEventListener('blur', () => { fxCommit(); fx.value = editText(refOf(a.c, a.r)); });
           fx.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); fxCommit(); stepTo(0, 1); wrap.focus(); }
+            if (e.key === 'F4') { e.preventDefault(); cycleAbs(fx); }
+            else if (e.key === 'Enter') { e.preventDefault(); fxCommit(); stepTo(0, 1); wrap.focus(); }
             else if (e.key === 'Escape') { fx.value = fxOrig; const pg = fxPage, ref = fxRefT; fxRefT = null; fxPage = null; pt = null; paintPt(); if (pg && pg !== d.active) goPage(pg, ref); wrap.focus(); }
             e.stopPropagation();
           });

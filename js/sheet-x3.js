@@ -83,6 +83,63 @@
     draw();
     X.pageAPI = { switchTo, add, rename, remove };
 
+    /* ---- 피벗 요약: 선택한 데이터(첫 행 = 머리글)를 새 시트에 집계 ---- */
+    const AGG = {
+      sum: ['합계', (v) => v.reduce((x, y) => x + y, 0)], count: ['개수', (v) => v.length], avg: ['평균', (v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0)],
+      max: ['최대', (v) => (v.length ? Math.max(...v) : 0)], min: ['최소', (v) => (v.length ? Math.min(...v) : 0)],
+    };
+    function pivot() {
+      const g = X.target(); if (g.r2 - g.r1 < 1) return App.toast('머리글과 데이터가 있는 범위를 선택해 주세요.');
+      const val = (c, r) => X.eng.val(L.refOf(c, r)), show = (c, r) => L.display(val(c, r), d.fmt[L.refOf(c, r)]);
+      const heads = []; for (let c = g.c1; c <= g.c2; c++) heads.push([c, show(c, g.r1) || L.colName(c) + '열']);
+      const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${App.esc(l)}</option>`).join('');
+      const lastNum = [...heads].reverse().find(([c]) => typeof val(c, g.r1 + 1) === 'number') || heads[heads.length - 1];
+      const { back, close } = App.overlay(`<form class="dlg ev-dlg" role="dialog" aria-modal="true"><h3>피벗 요약</h3><p class="muted">${App.sheetRange.rangeText(g)} 범위를 새 시트에 집계합니다. 원본을 바꾸면 다시 만들어야 합니다.</p>
+        <div class="row"><label>행<select name="row">${opt(heads, g.c1)}</select></label><label>열 (선택)<select name="colx">${opt([['', '없음'], ...heads], '')}</select></label></div>
+        <div class="row"><label>값<select name="val">${opt(heads, lastNum[0])}</select></label><label>계산<select name="agg">${opt(Object.entries(AGG).map(([k, a]) => [k, a[0]]), 'sum')}</select></label></div>
+        <div class="dlg-actions"><button type="button" class="btn" data-x="cancel">취소</button><button class="btn primary">만들기</button></div></form>`,
+        (k, cl) => { if (k.key === 'Escape') { k.stopPropagation(); cl(); } });
+      const form = back.querySelector('form');
+      form.querySelector('[data-x]').onclick = close;
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const f = form.elements, rc = +f.row.value, cc = f.colx.value === '' ? null : +f.colx.value, vc = +f.val.value, [aggName, agg] = AGG[f.agg.value];
+        const data = new Map(), cols = new Set(), numeric = f.agg.value !== 'count';
+        for (let r = g.r1 + 1; r <= g.r2; r++) {
+          const rk = show(rc, r), ck = cc === null ? '' : show(cc, r), v = val(vc, r);
+          if (rk === '' && v === '') continue;
+          if (numeric && typeof v !== 'number') continue;
+          if (!data.has(rk)) data.set(rk, new Map()); cols.add(ck);
+          const m = data.get(rk); if (!m.has(ck)) m.set(ck, []); m.get(ck).push(v);
+        }
+        if (!data.size) return App.toast('집계할 숫자가 없습니다. 값 항목이나 계산 방식을 바꿔 보세요.');
+        const sortK = (x, y) => x.localeCompare(y, 'ko', { numeric: true }), rk = [...data.keys()].sort(sortK), ck = [...cols].sort(sortK);
+        if (rk.length + 2 > L.MAXR || ck.length + 2 > L.MAXC) return App.toast('결과가 시트 크기를 넘습니다.');
+        close();
+        const cells = {}, fmt = {}, put = (c, r, v, style) => { const ref = L.refOf(c, r); cells[ref] = String(v); if (style) fmt[ref] = style; };
+        const hstyle = { b: 1, bg: '#dbeafe' }, numFmt = (v) => (Number.isInteger(v) ? { nf: 'number', dec: 0 } : { nf: 'number', dec: 2 });
+        const name = (k) => (k === '' ? '(비어 있음)' : k), label = (c) => heads.find((h) => h[0] === c)[1];
+        put(0, 0, label(rc), hstyle);
+        const columns = cc === null ? [''] : ck;
+        columns.forEach((k, i) => put(i + 1, 0, cc === null ? `${label(vc)} ${aggName}` : name(k), hstyle));
+        if (cc !== null) put(columns.length + 1, 0, '총합계', hstyle);
+        const byCol = columns.map(() => []), allVals = [];
+        rk.forEach((k, r) => {
+          put(0, r + 1, name(k)); const rowAll = [];
+          columns.forEach((c, i) => { const v = data.get(k).get(c); if (!v) return; byCol[i].push(...v); rowAll.push(...v); const n = agg(v); put(i + 1, r + 1, n, numFmt(n)); });
+          allVals.push(...rowAll);
+          if (cc !== null) { const n = agg(rowAll); put(columns.length + 1, r + 1, n, Object.assign({ b: 1 }, numFmt(n))); }
+        });
+        const last = rk.length + 1;
+        put(0, last, '총합계', { b: 1, bt: 1 });
+        columns.forEach((c, i) => { const n = agg(byCol[i]); put(i + 1, last, n, Object.assign({ b: 1, bt: 1 }, numFmt(n))); });
+        if (cc !== null) { const n = agg(allVals); put(columns.length + 1, last, n, Object.assign({ b: 1, bt: 1 }, numFmt(n))); }
+        const p = Object.assign(blank(uniq('피벗')), { cells, fmt, colw: { 0: 130 }, rows: Math.max(100, last + 20), cols: Math.max(26, columns.length + 4) });
+        save(); d.pages.splice(d.pages.indexOf(cur()) + 1, 0, p); load(p); done();
+      };
+    }
+    if (X.tbtn) X.tbtn(App.icon('table', 16) + '피벗', '선택한 데이터를 피벗 요약으로 집계', pivot);
+
     // Ctrl+PageUp/PageDown 으로 시트 이동
     wrap.addEventListener('keydown', (e) => {
       if (!(e.ctrlKey || e.metaKey) || X.editing) return;
