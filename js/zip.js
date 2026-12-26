@@ -59,6 +59,16 @@
   };
   App.dataUrlBytes = (url) => { const m = /^data:(image\/[\w.+-]+);base64,(.*)$/s.exec(url || ''); if (!m) return null; const s = atob(m[2]); return { mime: m[1], bytes: Uint8Array.from(s, (c) => c.charCodeAt(0)) }; };
   App.bytesDataUrl = (bytes, mime) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return `data:${mime};base64,${btoa(s)}`; };
+  /* 지정한 HTML만 인쇄 (시트·슬라이드) */
+  App.printArea = (html, pageCss = '') => {
+    document.querySelectorAll('#print-area,#print-css').forEach((x) => x.remove());
+    const area = document.createElement('div'); area.id = 'print-area'; area.innerHTML = html;
+    const st = document.createElement('style'); st.id = 'print-css'; st.textContent = pageCss;
+    document.head.appendChild(st); document.body.appendChild(area); document.body.classList.add('printing');
+    const done = () => { document.body.classList.remove('printing'); area.remove(); st.remove(); removeEventListener('afterprint', done); };
+    addEventListener('afterprint', done);
+    setTimeout(() => window.print(), 50);
+  };
   /* 'rgb(1, 2, 3)' | '#abc' | '#aabbcc' → 'AABBCC' */
   App.hex6 = (c) => {
     if (!c) return null; c = String(c).trim();

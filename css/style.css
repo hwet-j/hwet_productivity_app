@@ -348,3 +348,6 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 @media (max-width:900px){.outline{display:none}}
 @media print{body.print-doc .outline,body.print-doc .findbar{display:none!important}body.print-doc .page{zoom:1!important}body.print-doc .page .page-break{break-after:page;border:0;margin:0}body.print-doc .page .page-break::after{content:''}body.print-doc .doc-body{display:block!important}}
 .statusbar .zoom{height:22px;font-size:12px;padding:0 4px;margin-right:8px}
+#print-area{display:none}
+@media print{body.printing>*:not(#print-area){display:none!important}body.printing{background:#fff!important;height:auto!important;overflow:visible!important}body.printing #print-area{display:block;color:#000;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.print-grid{border-collapse:collapse;font-size:11px}.print-grid td{border:1px solid #ccc;padding:2px 8px;white-space:nowrap}.print-grid td.num{text-align:right}}

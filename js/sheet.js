@@ -294,7 +294,8 @@
       if (!e) { const src = pg.id === d.active ? d : pg; e = engine(src.cells || {}, src.fmt || {}, (n) => { const q = find(n); return q ? get(q) : null; }); engs.set(pg.id, e); }
       return e;
     };
-    return get(d.pages.find((p) => p.id === d.active));
+    const root = get(d.pages.find((p) => p.id === d.active));
+    return { val: root.val, page: (id) => get(d.pages.find((p) => p.id === id)) };
   }
   function display(v, f) {
     if (v === '' || v == null) return '';
@@ -380,7 +381,7 @@
           d.tables = d.tables || []; d.merges = d.merges || []; d.cf = d.cf || []; d.valid = d.valid || []; d.charts = d.charts || []; d.freeze = d.freeze || { r: 0, c: 0 };
           main.innerHTML = `
             <div class="head"><input class="title-input" placeholder="제목 없는 시트"><div class="grow"></div>
-              <button class="btn" data-a="imp">${App.icon('upload', 15)}CSV 가져오기</button><button class="btn" data-a="exp">${App.icon('download', 15)}CSV 내보내기</button></div>
+              <button class="btn" data-a="imp">${App.icon('upload', 15)}가져오기</button><button class="btn" data-a="exp">${App.icon('download', 15)}내보내기 ▾</button><button class="btn" data-a="print">${App.icon('print', 15)}인쇄</button></div>
             <div class="toolbar stb"></div><div class="toolbar stb stb2"></div>
             <div class="fxbar"><span class="fx-ref">A1</span><span class="fx-eq">fx</span><input class="fx-val" spellcheck="false" placeholder="값 또는 =수식"></div>
             <div class="grid-wrap" tabindex="0"><div class="grid-host"></div><div class="img-layer"></div></div>
@@ -855,15 +856,48 @@
             nfSel.value = f.nf || 'general'; bUndo.disabled = !undo.length; bRedo.disabled = !redo.length;
           }
 
-          $('[data-a=exp]').onclick = () => {
+          const exportCsv = () => {
             let maxC = 0, maxR = 0;
             Object.keys(d.cells).forEach((k) => { const p = parseRef(k); if (p) { maxC = Math.max(maxC, p.c); maxR = Math.max(maxR, p.r); } });
             const lines = [];
             for (let r = 0; r <= maxR; r++) { const row = []; for (let c = 0; c <= maxC; c++) row.push(csvCell(display(eng.val(refOf(c, r)), d.fmt[refOf(c, r)]))); lines.push(row.join(',')); }
             App.download((d.title || '시트') + '.csv', '﻿' + lines.join('\r\n'), 'text/csv');
           };
+          $('[data-a=exp]').onclick = (e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            App.ctxMenu(r.left, r.bottom + 4, [
+              { label: 'Excel 통합 문서 (.xlsx)', icon: 'sheet', run: () => {
+                try {
+                  recalc(); const book = eng;
+                  App.saveFile((d.title || '시트') + '.xlsx', App.xlsx.build(d, (id) => (ref) => book.page(id).val(ref)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+                  if (d.charts.length || d.cf.length || d.images.length) App.toast('차트·조건부 서식·이미지는 Excel 파일에 포함되지 않습니다.');
+                } catch (er) { console.error(er); App.toast('Excel 파일을 만들지 못했습니다.'); }
+              } },
+              { label: 'CSV (현재 시트)', icon: 'list', run: exportCsv },
+            ]);
+          };
+          $('[data-a=print]').onclick = () => { // 사용 영역만 표로 만들어 인쇄
+            recalc(); let maxC = -1, maxR = -1;
+            Object.keys(d.cells).forEach((k) => { const p = parseRef(k); if (p && p.c < d.cols && p.r < d.rows) { maxC = Math.max(maxC, p.c); maxR = Math.max(maxR, p.r); } });
+            if (maxR < 0) return App.toast('인쇄할 내용이 없습니다.');
+            let h = `<h3>${App.esc(d.title || '시트')}</h3><table class="print-grid">`;
+            for (let r = 0; r <= maxR; r++) { h += '<tr>'; for (let c = 0; c <= maxC; c++) { const t = td(c, r); if (t.style.display !== 'none') h += `<td${t.colSpan > 1 ? ` colspan="${t.colSpan}"` : ''}${t.rowSpan > 1 ? ` rowspan="${t.rowSpan}"` : ''} class="${t.className.includes('num') ? 'num' : ''}" style="${App.esc(t.style.cssText.replace(/position[^;]*;/g, ''))}">${App.esc(display(eng.val(refOf(c, r)), d.fmt[refOf(c, r)]))}</td>`; } h += '</tr>'; }
+            App.printArea(h + '</table>');
+          };
+          async function importXlsx(f) {
+            try {
+              const x = await App.xlsx.parse(f.buf), first = x.pages[0];
+              const it = col.add(Object.assign({}, first, { id: App.uid(), title: f.name.replace(/\.\w+$/, ''), folder: d.folder, active: first.id, pages: x.pages.map((pg, i) => (i ? pg : { id: pg.id, name: pg.name })) }));
+              delete it.name; App.save('cur.sheets', it.id); App.go('sheet');
+              App.toast(x.skipped ? `가져왔습니다. 범위를 벗어난 ${x.skipped}개 셀은 제외했습니다.` : '새 시트 문서로 가져왔습니다.');
+            } catch (er) { console.error(er); App.toast('Excel 파일을 읽을 수 없습니다.'); }
+          }
           $('[data-a=imp]').onclick = async () => {
-            const f = await App.pickFile('.csv,text/csv'); if (!f) return;
+            const bin = await App.pickBinary('.xlsx,.csv,text/csv'); if (!bin) return;
+            if (/\.xlsx$/i.test(bin.name)) return importXlsx(bin);
+            let text = new TextDecoder('utf-8').decode(bin.buf);
+            if (text.includes('\ufffd')) { try { text = new TextDecoder('euc-kr').decode(bin.buf); } catch (e) { /* utf-8 유지 */ } } // 한글 Excel의 CP949 CSV
+            const f = { text };
             if (!(await App.confirm('현재 시트 내용이 가져온 CSV로 대체됩니다.\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.', { title: 'CSV 가져오기', ok: '가져오기' }))) return;
             mutate(() => {
               d.cells = {}; d.fmt = {}; d.tables = []; d.merges = []; d.cf = []; d.valid = []; d.charts = []; d.freeze = { r: 0, c: 0 };
