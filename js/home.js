@@ -12,7 +12,7 @@
       App.tasks.reload(); App.events.reload();
       const today = App.today(), d = new Date(), hour = d.getHours();
       const tasks = App.tasks.all().filter((t) => !t.done && t.due && t.due <= today).sort((a, b) => (a.due > b.due ? 1 : -1));
-      const evs = App.events.all().filter((e) => e.date === today).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      const evs = App.events.on(today);
       const recent = KINDS.flatMap(([key, icon, view, kind]) => App.load(key, []).filter((i) => !i.trashed).map((it) => ({ it, icon, view, kind, key })))
         .sort((a, b) => (b.it.updated || 0) - (a.it.updated || 0)).slice(0, 6);
       const greet = hour < 5 ? '늦은 시간입니다' : hour < 12 ? '좋은 아침입니다' : hour < 18 ? '좋은 오후입니다' : '좋은 저녁입니다';

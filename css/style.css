@@ -372,3 +372,40 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 @keyframes trFade{from{opacity:0}}@keyframes trSlide{from{transform:translateX(100vw)}}@keyframes trZoom{from{transform:scale(.5);opacity:0}}@keyframes trFlip{from{transform:perspective(1200px) rotateY(80deg);opacity:0}}
 @media (max-width:700px){.notes{height:44px}}
 @media print{body.printing .print-slide{width:960px;height:540px;overflow:hidden;break-after:page}body.printing .print-slide:last-child{break-after:auto}}
+
+/* ---- 할 일 업그레이드 ---- */
+.tk-wrap{flex:1;display:flex;min-height:0;min-width:0}
+.tk-side{width:200px;flex:none;border-right:1px solid var(--line);background:var(--panel);padding:14px 10px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.tk-nav{display:flex;align-items:center;gap:9px;border:0;background:none;color:var(--text);font:inherit;padding:7px 9px;border-radius:8px;cursor:pointer;text-align:left;flex:none}.tk-nav span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tk-nav small{color:var(--muted)}.tk-nav:hover{background:var(--panel2)}.tk-nav.on{background:var(--accent-bg);color:var(--accent);font-weight:600}.tk-nav.over{outline:2px dashed var(--accent)}
+.tk-group{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);padding:14px 9px 4px}.tk-group button{border:0;background:none;color:inherit;cursor:pointer;font-size:15px}
+.tk-main{flex:1;min-width:0;overflow:auto}.tk-inner{max-width:780px;margin:0 auto;padding:28px 24px}.tk-inner.wide{max-width:1200px}
+.tk-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}.tk-head .page-title{margin:0}.tk-q{width:150px}
+.task{cursor:pointer}.task.sel{background:var(--accent-bg)}.task.over{box-shadow:inset 0 2px 0 var(--accent)}.t-main{flex:1;min-width:0}.t-main .t-text{display:block;overflow-wrap:anywhere}
+.t-meta{display:flex;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--muted);margin-top:2px}.t-meta:empty{display:none}.t-meta .tag{color:var(--accent)}
+.tk-more{margin:10px 0}
+.tk-board{display:grid;grid-template-columns:repeat(3,minmax(200px,1fr));gap:12px;align-items:start}
+.tk-col{background:var(--panel2);border-radius:12px;padding:10px;min-height:220px}.tk-col h4{margin:2px 4px 10px}.tk-col.over{outline:2px dashed var(--accent)}
+.tk-col .task{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:10px;gap:9px;align-items:flex-start}
+.tk-detail{width:300px;flex:none;border-left:1px solid var(--line);background:var(--panel);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:9px}.tk-detail[hidden]{display:none}
+.td-head{display:flex;gap:8px;align-items:center}.td-head .d-text{flex:1;min-width:0;font-weight:600}.d-done{width:18px;height:18px;accent-color:var(--accent)}
+.tk-detail label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}.tk-detail label>*{flex:1;min-width:0;margin-left:auto;max-width:200px}.d-sec{font-size:13px;margin-top:6px}
+.d-subs{list-style:none;margin:0;padding:0}.d-subs li{display:flex;gap:8px;align-items:center;padding:3px 0}.d-subs li.done span{text-decoration:line-through;color:var(--muted)}
+.d-del{justify-content:center;color:var(--danger);margin-top:8px}
+/* ---- 캘린더 업그레이드 ---- */
+.cal-body{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0}.cal-main .head{flex-wrap:wrap}
+.chip{cursor:pointer}
+.tg{flex:1;display:flex;flex-direction:column;min-height:0}
+.tg-head,.tg-all{display:grid;grid-template-columns:52px repeat(var(--cols),minmax(0,1fr));border-bottom:1px solid var(--line);scrollbar-gutter:stable;overflow:hidden}
+.tg-day{border:0;border-left:1px solid var(--line);background:none;color:var(--muted);padding:6px;cursor:pointer;font:inherit}.tg-day b{color:var(--text);font-size:16px}.tg-day.today b{color:var(--accent)}.tg-day.selected{background:var(--accent-bg)}
+.tg-all>span{font-size:11px;color:var(--muted);padding:4px}.tg-all>div{border-left:1px solid var(--line);min-height:28px;max-height:90px;overflow:auto;padding:2px;min-width:0}
+.tg-scroll{flex:1;overflow:auto;min-height:0;scrollbar-gutter:stable}
+.tg-inner{display:grid;grid-template-columns:52px repeat(var(--cols),minmax(0,1fr));position:relative}
+.tg-hours div{font-size:11px;color:var(--muted);text-align:right;padding-right:6px;transform:translateY(-7px)}
+.tg-col{position:relative;border-left:1px solid var(--line);background:repeating-linear-gradient(to bottom,transparent 0 47px,var(--line) 47px 48px)}
+.tg-ev{position:absolute;border-radius:6px;color:#fff;padding:3px 6px;font-size:12px;line-height:1.3;overflow:hidden;cursor:grab;touch-action:none;box-shadow:0 0 0 1px var(--panel)}.tg-ev b,.tg-ev small{display:block}.tg-ev small{opacity:.85}.tg-ev i{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}
+.tg-now{position:absolute;left:0;right:0;height:2px;background:var(--danger);pointer-events:none}
+.agenda{flex:1;overflow:auto;padding:8px 24px}.agenda h4{margin:16px 0 6px}.ag-row{display:flex;gap:12px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);background:none;color:var(--text);font:inherit;text-align:left;padding:8px 4px}button.ag-row{cursor:pointer}.ag-row .ag-t{width:100px;flex:none;color:var(--muted);font-size:13px}.ag-row small{color:var(--muted)}
+.ev-open{cursor:pointer}
+.ev-dlg{width:min(460px,94vw);display:flex;flex-direction:column;gap:9px;margin-top:0;max-height:80vh;overflow:auto}.ev-dlg h3{margin:0}.ev-dlg .row{display:flex;gap:8px}.ev-dlg .row>label{flex:1;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}.ev-dlg .chk{display:flex;gap:6px;align-items:center;font-size:13px}.ev-dlg .dlg-actions{margin-top:6px}.ev-dlg .btn.danger{color:var(--danger)}
+@media (max-width:900px){.tk-side{width:150px}.tk-detail{position:fixed;right:0;top:0;bottom:0;z-index:100;box-shadow:var(--shadow-lg)}.tk-board{grid-template-columns:1fr}}
+@media (max-width:640px){.tk-wrap{flex-direction:column;overflow:auto}.tk-side{width:100%;flex-direction:row;border-right:0;border-bottom:1px solid var(--line);padding:6px;overflow-x:auto}.tk-group span,.tk-nav small{display:none}.tk-main{overflow:visible}}
