@@ -28,8 +28,9 @@
     const fonts = ['<font><sz val="11"/><name val="Malgun Gothic"/></font>'], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
     const borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>'], fmts = [], xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
     const idx = (arr, x) => { let i = arr.indexOf(x); if (i < 0) i = arr.push(x) - 1; return i; };
-    const cache = new Map();
+    const cache = new Map(), dxfs = [];
     return {
+      dxfs,
       of(f) {
         if (!f || !Object.keys(f).length) return 0;
         const key = JSON.stringify(f); if (cache.has(key)) return cache.get(key);
@@ -44,7 +45,7 @@
         const id = idx(xfs, `<xf numFmtId="${num}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${num ? ' applyNumberFormat="1"' : ''} applyFont="1" applyFill="1" applyBorder="1"${align ? ' applyAlignment="1">' + align + '</xf>' : '/>'}`);
         cache.set(key, id); return id;
       },
-      xml: () => `${HEAD}<styleSheet ${NS}>${fmts.length ? `<numFmts count="${fmts.length}">${fmts.map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${X(c)}"/>`).join('')}</numFmts>` : ''}<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+      xml: () => `${HEAD}<styleSheet ${NS}>${fmts.length ? `<numFmts count="${fmts.length}">${fmts.map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${X(c)}"/>`).join('')}</numFmts>` : ''}<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>${dxfs.length ? `<dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs>` : ''}</styleSheet>`,
     };
   }
 
@@ -70,6 +71,7 @@
     const used = new Set(), names = pages.map((p) => sheetName(p.name, used));
     const renamed = new Map(pages.map((p, i) => [p.name.toLowerCase(), names[i]]));
     const st = styleBook(), files = {}, defined = [];
+    const count = { drawing: 0, chart: 0, media: 0, exts: new Set() }; let skipped = 0;
     pages.forEach((pg, n) => {
       const fmt = withTables(pg), val = values(pg.id), rows = new Map();
       const refs = new Set([...Object.keys(pg.cells || {}), ...Object.keys(fmt)]);
@@ -96,14 +98,17 @@
       const rg = (g) => `${refOf(g.c1, g.r1)}:${refOf(g.c2, g.r2)}`;
       const filter = (pg.tables || []).find((t) => t.filter);
       if (filter) defined.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${n}" hidden="1">${X("'" + names[n].replace(/'/g, "''") + "'")}!$${colName(filter.c1)}$${filter.r1 + 1}:$${colName(filter.c2)}$${filter.r2 + 1}</definedName>`);
+      const dr = App.xlsxDraw.drawing(pg, names[n], val, files, count); skipped += dr.skipped;
+      if (dr.n) files[`xl/worksheets/_rels/sheet${n + 1}.xml.rels`] = `${HEAD}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}drawing" Target="../drawings/drawing${dr.n}.xml"/></Relationships>`;
       const valid = (pg.valid || []).filter((v) => v.list.join(',').length < 250);
-      files[`xl/worksheets/sheet${n + 1}.xml`] = `${HEAD}<worksheet ${NS}><sheetViews><sheetView workbookViewId="0"${n === 0 ? ' tabSelected="1"' : ''}>${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18" defaultColWidth="13.6"/>${cols.length ? `<cols>${cols.map(([c, w]) => `<col min="${c + 1}" max="${c + 1}" width="${(Math.max(w - 5, 1) / 7).toFixed(2)}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${data}</sheetData>${filter ? `<autoFilter ref="${rg(filter)}"/>` : ''}${(pg.merges || []).length ? `<mergeCells count="${pg.merges.length}">${pg.merges.map((m) => `<mergeCell ref="${rg(m)}"/>`).join('')}</mergeCells>` : ''}${valid.length ? `<dataValidations count="${valid.length}">${valid.map((v) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${rg(v)}"><formula1>"${X(v.list.join(','))}"</formula1></dataValidation>`).join('')}</dataValidations>` : ''}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
+      files[`xl/worksheets/sheet${n + 1}.xml`] = `${HEAD}<worksheet ${NS}><sheetViews><sheetView workbookViewId="0"${n === 0 ? ' tabSelected="1"' : ''}>${pane}</sheetView></sheetViews><sheetFormatPr defaultColWidth="13.6" defaultRowHeight="19.5" customHeight="1"/>${cols.length ? `<cols>${cols.map(([c, w]) => `<col min="${c + 1}" max="${c + 1}" width="${(Math.max(w - 5, 1) / 7).toFixed(2)}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${data}</sheetData>${filter ? `<autoFilter ref="${rg(filter)}"/>` : ''}${(pg.merges || []).length ? `<mergeCells count="${pg.merges.length}">${pg.merges.map((m) => `<mergeCell ref="${rg(m)}"/>`).join('')}</mergeCells>` : ''}${App.xlsxDraw.cfXml(pg.cf, st.dxfs)}${valid.length ? `<dataValidations count="${valid.length}">${valid.map((v) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${rg(v)}"><formula1>"${X(v.list.join(','))}"</formula1></dataValidation>`).join('')}</dataValidations>` : ''}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${dr.n ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
     });
     files['xl/workbook.xml'] = `${HEAD}<workbook ${NS}><bookViews><workbookView activeTab="0"/></bookViews><sheets>${names.map((n, i) => `<sheet name="${X(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${defined.length ? `<definedNames>${defined.join('')}</definedNames>` : ''}<calcPr fullCalcOnLoad="1"/></workbook>`;
     files['xl/styles.xml'] = st.xml();
     files['xl/_rels/workbook.xml.rels'] = `${HEAD}<Relationships xmlns="${PKG}">${names.map((n, i) => `<Relationship Id="rId${i + 1}" Type="${REL}worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${names.length + 1}" Type="${REL}styles" Target="styles.xml"/></Relationships>`;
     files['_rels/.rels'] = `${HEAD}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-    files['[Content_Types].xml'] = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${names.map((n, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
+    files['[Content_Types].xml'] = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...count.exts].map((e) => `<Default Extension="${e}" ContentType="image/${e}"/>`).join('')}${Array.from({ length: count.drawing }, (_, i) => `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('')}${Array.from({ length: count.chart }, (_, i) => `<Override PartName="/xl/charts/chart${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${names.map((n, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
+    App.xlsx.lastSkipped = skipped;
     return App.zip.write(files);
   }
 
@@ -143,10 +148,10 @@
       return f;
     });
     const range = (s) => { const [a, b] = String(s).replace(/\$/g, '').split(':'), p = parseRef(a), q = parseRef(b || a); return p && q ? { c1: p.c, r1: p.r, c2: q.c, r2: q.r } : null; };
-    let skipped = 0;
+    let skipped = 0, extras = 0;
     const pages = all(wb, 'sheet').map((s, n) => {
       const target = rels[s.getAttributeNS(REL.slice(0, -1), 'id') || s.getAttribute('r:id')] || `worksheets/sheet${n + 1}.xml`;
-      const x = z.xml(target.startsWith('/') ? target.slice(1) : 'xl/' + target);
+      const part = target.startsWith('/') ? target.slice(1) : 'xl/' + target, x = z.xml(part);
       const pg = { id: App.uid() + n, name: s.getAttribute('name'), cells: {}, fmt: {}, colw: {}, images: [], cols: 26, rows: 100, tables: [], merges: [], cf: [], valid: [], charts: [], freeze: { r: 0, c: 0 } };
       const sharedF = {}; let mc = 0, mr = 0;
       all(x, 'c').forEach((c) => {
@@ -172,11 +177,12 @@
       const pane = one(x, 'pane'); if (pane && /frozen/.test(pane.getAttribute('state') || '')) pg.freeze = { r: +pane.getAttribute('ySplit') || 0, c: +pane.getAttribute('xSplit') || 0 };
       const af = one(x, 'autoFilter'); if (af) { const g = range(af.getAttribute('ref')); if (g) pg.tables.push(Object.assign({ id: App.uid(), style: 'none', filter: true, banded: false, hid: {} }, g)); }
       all(x, 'dataValidation').forEach((e) => { const f1 = one(e, 'formula1'), m = f1 && /^"(.*)"$/.exec(f1.textContent); if (e.getAttribute('type') === 'list' && m) String(e.getAttribute('sqref')).split(' ').forEach((s2) => { const g = range(s2); if (g) pg.valid.push(Object.assign({ id: App.uid(), list: m[1].split(',') }, g)); }); });
+      const cf = App.xlsxDraw.readCf(x, styles); pg.cf = cf.rules; extras += cf.skipped + App.xlsxDraw.readDrawing(z, part, x, pg);
       pg.rows = Math.min(MAXR, Math.max(100, mr + 20)); pg.cols = Math.min(MAXC, Math.max(26, mc + 4));
       return pg;
     });
     if (!pages.length) throw new Error('xlsx');
-    return { pages, skipped, maxRows: MAXR, colName: refOf };
+    return { pages, skipped, extras, maxRows: MAXR, colName: refOf };
   }
 
   App.xlsx = { build, parse };

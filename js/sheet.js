@@ -24,6 +24,7 @@
       const rest = s.slice(i); let m;
       if (rest.startsWith('#REF!')) { t.push({ t: 'err', v: '#REF!' }); i += 5; continue; }
       if ((m = /^(?:'((?:[^']|'')+)'|([A-Za-z0-9_\u00C0-\uFFFF.]+))!/.exec(rest))) { t.push({ t: 'sheet', v: m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2] }); i += m[0].length; continue; }
+      if ((m = /^\$?\d+:\$?\d+(?![A-Za-z0-9_.$!(])/.exec(rest))) { t.push({ t: 'rows', v: m[0].replace(/\$/g, '').split(':') }); i += m[0].length; continue; }
       if ((m = /^(\d+(\.\d+)?|\.\d+)/.exec(rest))) { t.push({ t: 'num', v: parseFloat(m[0]) }); i += m[0].length; continue; }
       if (ch === '"') {
         let j = i + 1, str = '';
@@ -237,11 +238,13 @@
       if (t.t === 'num' || t.t === 'str') return () => t.v;
       if (t.t === 'sheet') {
         const a = tk[p++]; if (a && a.t === 'cols') return (c) => c.cols(a.v[0], a.v[1], t.v);
+        if (a && a.t === 'rows') return (c) => c.rows(a.v[0], a.v[1], t.v);
         if (!a || a.t !== 'ref') throw '#ERR!';
         if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(a.v, e.v, t.v); }
         return (c) => c.cell(a.v, t.v);
       }
       if (t.t === 'cols') return (c) => c.cols(t.v[0], t.v[1]);
+      if (t.t === 'rows') return (c) => c.rows(t.v[0], t.v[1]);
       if (t.t === 'ref') {
         if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(t.v, e.v); }
         return (c) => c.cell(t.v);
@@ -277,9 +280,10 @@
   };
   const isErr = (v) => typeof v === 'string' && /^#[A-Z0\/!?]+$/.test(v);
 
-  const lastRow = (cells) => Object.keys(cells || {}).reduce((n, k) => (cells[k] === '' ? n : Math.max(n, +k.replace(/^\D+/, '') || 0)), 1);
-  function engine(cells, fmts, other, usedRows) { // usedRows: 열 전체 참조(A:A)가 훑는 행 수 (모든 시트 공통이라 범위 길이가 같음)
-    let rowsUsed = null;
+  const extent = (cells) => Object.keys(cells || {}).reduce((n, k) => { const p = cells[k] === '' ? null : parseRef(k); return p ? { r: Math.max(n.r, p.r + 1), c: Math.max(n.c, p.c) } : n; }, { r: 1, c: 0 });
+  function engine(cells, fmts, other, usedSize) { // usedSize: 열·행 전체 참조가 훑는 크기 (모든 시트 공통이라 범위 길이가 같음)
+    let size = null;
+    const used = () => size || (size = usedSize ? usedSize() : extent(cells));
     const memo = new Map(), stack = new Set();
     const ctx = {
       cell(ref, sheet) {
@@ -295,9 +299,9 @@
         out.w = c2 - c1 + 1; out.h = r2 - r1 + 1; return out;
       },
       cols(a, b, sheet) {
-        rowsUsed = rowsUsed || (usedRows ? usedRows() : lastRow(cells));
-        return ctx.range(a + '1', b + rowsUsed, sheet);
+        return ctx.range(a + '1', b + used().r, sheet);
       },
+      rows(a, b, sheet) { return ctx.range('A' + a, colName(used().c) + b, sheet); },
     };
     function val(ref) {
       ref = ref.replace(/\$/g, '');
@@ -318,12 +322,12 @@
   }
   /* 통합 문서: 시트(탭)별 엔진을 묶어 `시트이름!A1` 참조를 계산 */
   function makeBook(d) {
-    let max = 0;
-    const usedRows = () => max || (max = Math.max(...d.pages.map((p) => lastRow(p.id === d.active ? d.cells : p.cells))));
+    let max = null;
+    const usedSize = () => max || (max = d.pages.map((p) => extent(p.id === d.active ? d.cells : p.cells)).reduce((x, y) => ({ r: Math.max(x.r, y.r), c: Math.max(x.c, y.c) })));
     const engs = new Map(), find = (n) => d.pages.find((p) => p.name.toLowerCase() === String(n).toLowerCase());
     const get = (pg) => {
       let e = engs.get(pg.id);
-      if (!e) { const src = pg.id === d.active ? d : pg; e = engine(src.cells || {}, src.fmt || {}, (n) => { const q = find(n); return q ? get(q) : null; }, usedRows); engs.set(pg.id, e); }
+      if (!e) { const src = pg.id === d.active ? d : pg; e = engine(src.cells || {}, src.fmt || {}, (n) => { const q = find(n); return q ? get(q) : null; }, usedSize); engs.set(pg.id, e); }
       return e;
     };
     const root = get(d.pages.find((p) => p.id === d.active));
@@ -350,41 +354,41 @@
   const SHEET_PFX = "(?:'(?:[^']|'')+'|[A-Za-z0-9_\\u00C0-\\uFFFF.]+)!";
   const quoteSheet = (n) => (/^[A-Za-z0-9_À-￿.]+$/.test(n) && !/^\d/.test(n) ? n : "'" + n.replace(/'/g, "''") + "'");
   // fn(c, r, 절대열, 절대행, 시트이름|null) → {c,r[,sn]} | null(=#REF!) | false(변경 없음)
-  function mapRefs(src, fn) {
-    const re = new RegExp(`(?<![A-Za-z0-9_$.'])(${SHEET_PFX})?(\\$?)([A-Za-z]{1,2})(\\$?)(\\d+)(?![A-Za-z0-9_(])`, 'g');
-    const colRe = new RegExp(`(?<![A-Za-z0-9_$.'])(${SHEET_PFX})?(\\$?)([A-Za-z]{1,2}):(\\$?)([A-Za-z]{1,2})(?![A-Za-z0-9_$(!])`, 'g');
-    // 열 전체 참조(A:C): fn에는 행 -1을 넘겨 행 삽입·삭제·채우기의 영향을 받지 않게 함
-    const mapCols = (m, pfx, d1, c1, d2, c2) => {
-      let sn = null; if (pfx) { sn = pfx.slice(0, -1); if (sn[0] === "'") sn = sn.slice(1, -1).replace(/''/g, "'"); }
-      const i1 = colIdx(c1.toUpperCase()), i2 = colIdx(c2.toUpperCase()), call = (i, dl) => fn(i, -1, !!dl, true, sn);
-      let a = call(i1, d1), b = call(i2, d2);
-      if (a === false && b === false) return m;
-      a = a === false ? { c: i1 } : a; b = b === false ? { c: i2 } : b;
-      if (!a && b && i1 < i2) { const x = call(i1 + 1, d1); a = x === false ? { c: i1 + 1 } : x; } // 끝쪽 열을 지우면 범위를 줄임
-      if (!b && a && i1 < i2) { const x = call(i2 - 1, d2); b = x === false ? { c: i2 - 1 } : x; }
-      if (!a || !b) return '#REF!';
-      const head = a.sn === undefined ? pfx || '' : a.sn ? quoteSheet(a.sn) + '!' : '';
-      return head + d1 + colName(a.c) + ':' + d2 + colName(b.c);
-    };
+  // 열 전체(A:C)는 r=-1, 행 전체(1:3)는 c=-1 로 넘김. shrink: 행/열 삭제 때 범위의 끝이 지워지면 범위를 줄임
+  function mapRefs(src, fn, { shrink = false } = {}) {
+    const CELL = '(\\$?)([A-Za-z]{1,2})(\\$?)(\\d+)';
+    const re = new RegExp(`(?<![A-Za-z0-9_$.'])(${SHEET_PFX})?(?:${CELL}(?::${CELL})?(?![A-Za-z0-9_(])|(\\$?)([A-Za-z]{1,2}):(\\$?)([A-Za-z]{1,2})(?![A-Za-z0-9_$(!])|(\\$?)(\\d+):(\\$?)(\\d+)(?![A-Za-z0-9_.$!(]))`, 'g');
+    const col = (x) => colIdx(x.toUpperCase());
+    const text = (e, o) => (e.c < 0 ? '' : (e.ac ? '$' : '') + colName(o.c)) + (e.r < 0 ? '' : (e.ar ? '$' : '') + (o.r + 1));
     return src.split(/("[^"]*")/).map((part, i) => {
       if (i % 2) return part;
-      part = part.replace(colRe, mapCols);
-      let prevEnd = -1, prevSn = null;
-      return part.replace(re, (m, pfx, ca, cl, ra, rw, off) => {
-        let sn = null, inherited = false;
+      return part.replace(re, (m, pfx, ca, cl, ra, rw, ca2, cl2, ra2, rw2, x1, c1, x2, c2, y1, r1, y2, r2) => {
+        let sn = null;
         if (pfx) { sn = pfx.slice(0, -1); if (sn[0] === "'") sn = sn.slice(1, -1).replace(/''/g, "'"); }
-        else if (off > 0 && part[off - 1] === ':' && prevEnd === off - 1) { sn = prevSn; inherited = true; }
-        prevEnd = off + m.length; prevSn = sn;
-        const o = fn(colIdx(cl.toUpperCase()), +rw - 1, !!ca, !!ra, sn);
-        if (o === false) return m;
-        if (!o) return '#REF!';
-        const head = inherited ? '' : o.sn === undefined ? pfx || '' : o.sn ? quoteSheet(o.sn) + '!' : '';
-        return head + ca + colName(o.c) + ra + (o.r + 1);
+        const ends = cl !== undefined ? [{ c: col(cl), r: +rw - 1, ac: !!ca, ar: !!ra }].concat(cl2 !== undefined ? [{ c: col(cl2), r: +rw2 - 1, ac: !!ca2, ar: !!ra2 }] : [])
+          : c1 !== undefined ? [{ c: col(c1), r: -1, ac: !!x1, ar: true }, { c: col(c2), r: -1, ac: !!x2, ar: true }]
+            : [{ c: -1, r: +r1 - 1, ac: true, ar: !!y1 }, { c: -1, r: +r2 - 1, ac: true, ar: !!y2 }];
+        const call = (e) => { const o = fn(e.c, e.r, e.ac, e.ar, sn); return o === false ? { c: e.c, r: e.r, same: true } : o; };
+        const out = ends.map(call);
+        if (out.every((o) => o && o.same)) return m;
+        if (shrink && ends.length === 2) out.forEach((o, k) => { // 지워진 끝은 반대쪽 끝을 향해 한 칸 당김
+          if (o) return;
+          const e = ends[k], other = ends[1 - k];
+          for (const dim of ['r', 'c']) {
+            if (e[dim] < 0 || e[dim] === other[dim]) continue;
+            const q = call(Object.assign({}, e, { [dim]: e[dim] + Math.sign(other[dim] - e[dim]) }));
+            if (q) { out[k] = q; return; }
+          }
+        });
+        if (out.some((o) => !o)) return '#REF!';
+        const renamed = out.find((o) => o.sn !== undefined);
+        const head = !renamed ? pfx || '' : renamed.sn ? quoteSheet(renamed.sn) + '!' : '';
+        return head + ends.map((e, k) => text(e, out[k])).join(':');
       });
     }).join('');
   }
   const shiftFormula = (raw, dc, dr) => (typeof raw === 'string' && raw[0] === '='
-    ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar) => { const nc = ac ? c : c + dc, nr = ar ? r : r + dr; return nc < 0 || (nr < 0 && r >= 0) || nc >= MAXC || nr >= MAXR ? null : { c: nc, r: nr }; })
+    ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar) => { const nc = ac || c < 0 ? c : c + dc, nr = ar || r < 0 ? r : r + dr; return (c >= 0 && (nc < 0 || nc >= MAXC)) || (r >= 0 && (nr < 0 || nr >= MAXR)) ? null : { c: nc, r: nr }; })
     : raw);
 
   /* CSV */
@@ -504,6 +508,7 @@
             const g = rng();
             for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const t = td(c, r); t.classList.add('sel'); selCells.push(t); }
             td(a.c, a.r).classList.add('active');
+            park();
             const ref = refOf(a.c, a.r), one = a.c === b.c && a.r === b.r;
             fxRef.textContent = one ? ref : `${refOf(g.c1, g.r1)}:${refOf(g.c2, g.r2)}`;
             if (document.activeElement !== fx && !editing) fx.value = editText(ref);
@@ -534,7 +539,7 @@
           };
 
           /* --- 변경 / 실행 취소 --- */
-          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze, pages: d.pages.length > 1 ? d.pages : undefined });
+          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze, pivot: d.pivot || null, pages: d.pages.length > 1 ? d.pages : undefined });
           function mutate(fn) { undo.push(snap()); if (undo.length > 60) undo.shift(); redo = []; fn(); col.touch(d); recalc(); }
           function restore(s) { const o = JSON.parse(s); if (!o.pages) delete o.pages; Object.assign(d, o); buildGrid(); col.touch(d); recalc(); }
           const doUndo = () => { if (undo.length) { redo.push(snap()); restore(undo.pop()); } };
@@ -568,7 +573,7 @@
           }
 
           /* --- 수식 입력 중 셀 클릭으로 참조 넣기 (다른 시트 탭 포함) --- */
-          let editPage = null, fxPage = null, pt = null, ptDrag = null, ptCol = null, ptEls = [];
+          let editPage = null, fxPage = null, pt = null, ptDrag = null, ptCol = null, ptRow = null, ptEls = [];
           const pgName = (id) => (d.pages.find((x) => x.id === id) || {}).name || '';
           const inputNow = () => (editing ? editor : fxRefT ? fx : null);
           const originPage = () => (editing ? editPage : fxRefT ? fxPage : null);
@@ -584,7 +589,7 @@
           }
           function insertRef(g) {
             const el = inputNow(); if (!el) return;
-            const txt = (d.active !== originPage() ? quoteSheet(pgName(d.active)) + '!' : '') + (g.cols ? colName(g.c1) + ':' + colName(g.c2) : g.c1 === g.c2 && g.r1 === g.r2 ? refOf(g.c1, g.r1) : refOf(g.c1, g.r1) + ':' + refOf(g.c2, g.r2));
+            const txt = (d.active !== originPage() ? quoteSheet(pgName(d.active)) + '!' : '') + (g.cols ? colName(g.c1) + ':' + colName(g.c2) : g.rows ? g.r1 + 1 + ':' + (g.r2 + 1) : g.c1 === g.c2 && g.r1 === g.r2 ? refOf(g.c1, g.r1) : refOf(g.c1, g.r1) + ':' + refOf(g.c2, g.r2));
             const replace = pt && el.selectionStart === pt.end && el.selectionEnd === pt.end;
             const s0 = replace ? pt.start : el.selectionStart, e0 = replace ? pt.end : el.selectionEnd;
             el.value = el.value.slice(0, s0) + txt + el.value.slice(e0);
@@ -600,6 +605,23 @@
           }
 
           /* --- 편집 --- */
+          // 한글 IME는 입력창에 포커스가 있어야 조합을 시작하므로, 마우스/키보드 환경에서는 선택 중에도 투명한 편집기가 포커스를 가짐
+          // (터치 기기는 셀을 누를 때마다 화상 키보드가 뜨지 않도록 격자가 포커스를 가짐)
+          const touchOnly = window.matchMedia('(pointer: coarse)').matches;
+          function park() {
+            if (editing || touchOnly) return;
+            const t = td(a.c, a.r); if (!t) return;
+            const tr = t.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+            Object.assign(editor.style, { display: 'block', opacity: '0', pointerEvents: 'none', left: tr.left - wr.left + wrap.scrollLeft + 'px', top: tr.top - wr.top + wrap.scrollTop + 'px', width: Math.max(tr.width, 120) + 'px', height: tr.height + 'px' });
+            editor.value = '';
+          }
+          wrap.addEventListener('focus', () => { if (!touchOnly && !editing) { park(); editor.focus({ preventScroll: true }); } });
+          function beginTyping() { // 대기 중인 편집기에 글자가 들어오면 그대로 편집 상태로 전환 (값·포커스는 건드리지 않음)
+            if (editing) return;
+            editRef = refOf(a.c, a.r); editPage = d.active; pt = null; editing = true; enterMode = true;
+            editor.style.opacity = ''; editor.style.pointerEvents = '';
+          }
+          editor.addEventListener('compositionstart', beginTyping);
           function startEdit(initial) {
             const t = td(a.c, a.r), tr = t.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
             editor.style.display = 'block';
@@ -613,7 +635,7 @@
           }
           function endEdit(save) {
             if (!editing) return; editing = false;
-            const v = editor.value; editor.style.display = 'none';
+            const v = editor.value; editor.style.display = 'none'; if (!touchOnly) queueMicrotask(park);
             const ref = editRef, pg = editPage; editRef = null; editPage = null; pt = null; paintPt();
             editor.style.opacity = ''; editor.style.pointerEvents = '';
             if (pg && pg !== d.active) goPage(pg, ref);
@@ -640,6 +662,7 @@
           }
           editor.addEventListener('mousedown', () => { enterMode = false; });
           editor.addEventListener('keydown', (e) => {
+            if (!editing) return; // 대기 상태의 키는 격자 단축키가 처리
             if (e.key === 'F4') { e.preventDefault(); e.stopPropagation(); cycleAbs(editor); return; }
             if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); enterMode = !enterMode; return; }
             if (enterMode && ARROW[e.key] && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -653,7 +676,7 @@
             else if (e.key === 'Escape') { endEdit(false); wrap.focus(); updateSel(); }
             e.stopPropagation();
           });
-          editor.addEventListener('input', () => { fx.value = editor.value; pt = null; paintPt(); });
+          editor.addEventListener('input', () => { beginTyping(); fx.value = editor.value; pt = null; paintPt(); });
           fx.addEventListener('input', () => { pt = null; paintPt(); });
           editor.addEventListener('blur', () => endEdit(true));
           let fxRefT = null, fxOrig = '';
@@ -676,6 +699,8 @@
             }
             const head = e.button === 0 && !e.target.classList.contains('rz') && e.target.closest('th[data-col]');
             if (head && canPoint()) { e.preventDefault(); ptCol = +head.dataset.col; insertRef(colsRange(ptCol, ptCol)); return; } // 열 머리글: A:A 참조
+            const rh = e.button === 0 && e.target.closest('th[data-row]');
+            if (rh && canPoint()) { e.preventDefault(); ptRow = +rh.dataset.row; insertRef(rowsRange(ptRow, ptRow)); return; } // 행 머리글: 1:1 참조
             if (editing) endEdit(true); // 선택을 바꾸기 전에 먼저 편집 내용을 확정
             selectImg(null);
             if (e.target.classList.contains('rz')) return startResize(e);
@@ -686,9 +711,11 @@
             else if (t.dataset.all) { a = { c: 0, r: 0 }; b = { c: d.cols - 1, r: d.rows - 1 }; updateSel(); wrap.focus(); }
           });
           const colsRange = (x, y) => ({ cols: true, c1: Math.min(x, y), c2: Math.max(x, y), r1: 0, r2: d.rows - 1 });
+          const rowsRange = (x, y) => ({ rows: true, c1: 0, c2: d.cols - 1, r1: Math.min(x, y), r2: Math.max(x, y) });
+          host.addEventListener('mouseover', (e) => { const h = ptRow !== null && e.target.closest('th[data-row]'); if (h) insertRef(rowsRange(ptRow, +h.dataset.row)); });
           host.addEventListener('mouseover', (e) => { const h = ptCol !== null && e.target.closest('th[data-col]'); if (h) insertRef(colsRange(ptCol, +h.dataset.col)); });
           host.addEventListener('mouseover', (e) => { const t = e.target.closest('td'); if (ptDrag && t) insertRef(norm(ptDrag, { c: +t.dataset.c, r: +t.dataset.r })); else if (dragging && t) select(+t.dataset.c, +t.dataset.r, true); });
-          const up = () => { dragging = false; ptDrag = null; ptCol = null; }; document.addEventListener('mouseup', up);
+          const up = () => { dragging = false; ptDrag = null; ptCol = null; ptRow = null; }; document.addEventListener('mouseup', up);
           host.addEventListener('dblclick', (e) => { if (e.target.closest('td')) startEdit(); });
           function startResize(e) {
             e.preventDefault(); e.stopPropagation();
@@ -719,6 +746,7 @@
             else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearSel(); }
             else if (k === 'Home') { e.preventDefault(); select(0, a.r); }
             else if (k === 'PageDown') { e.preventDefault(); select(a.c, a.r + 20); } else if (k === 'PageUp') { e.preventDefault(); select(a.c, a.r - 20); }
+            else if (e.target === editor) { /* 글자·IME 입력은 편집기에 그대로 들어감 */ }
             else if (k.length === 1 && !e.altKey) { e.preventDefault(); startEdit(k); }
             else if (k === 'Process' || e.keyCode === 229) { startEdit(''); } // 한글 등 IME 입력: 편집기로 넘겨 조합을 이어감
           });
@@ -791,10 +819,10 @@
             mutate(() => {
               const nc = {}, nf = {};
               const myName = (d.pages.find((x) => x.id === d.active) || {}).name || '', same = (sn) => sn === null || String(sn).toLowerCase() === myName.toLowerCase();
-              Object.entries(d.cells).forEach(([ref, raw]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nc[refOf(q.c, q.r)] = typeof raw === 'string' && raw[0] === '=' ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar, sn) => (same(sn) ? mp(c, r) : false)) : raw; });
+              Object.entries(d.cells).forEach(([ref, raw]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nc[refOf(q.c, q.r)] = typeof raw === 'string' && raw[0] === '=' ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar, sn) => (same(sn) ? mp(c, r) : false), { shrink: true }) : raw; });
               d.pages.forEach((pg) => { // 다른 시트에서 이 시트를 참조하는 수식도 함께 보정
                 if (pg.id === d.active || !pg.cells) return;
-                Object.keys(pg.cells).forEach((k) => { const raw = pg.cells[k]; if (typeof raw === 'string' && raw[0] === '=') pg.cells[k] = '=' + mapRefs(raw.slice(1), (c, r, ac, ar, sn) => (sn !== null && sn.toLowerCase() === myName.toLowerCase() ? mp(c, r) : false)); });
+                Object.keys(pg.cells).forEach((k) => { const raw = pg.cells[k]; if (typeof raw === 'string' && raw[0] === '=') pg.cells[k] = '=' + mapRefs(raw.slice(1), (c, r, ac, ar, sn) => (sn !== null && sn.toLowerCase() === myName.toLowerCase() ? mp(c, r) : false), { shrink: true }); });
               });
               Object.entries(d.fmt).forEach(([ref, f]) => { const p = parseRef(ref), q = p && mp(p.c, p.r); if (q) nf[refOf(q.c, q.r)] = f; });
               d.cells = nc; d.fmt = nf;
@@ -951,7 +979,7 @@
                 try {
                   recalc(); const book = eng;
                   App.saveFile((d.title || '시트') + '.xlsx', App.xlsx.build(d, (id) => (ref) => book.page(id).val(ref)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-                  if (d.charts.length || d.cf.length || d.images.length) App.toast('차트·조건부 서식·이미지는 Excel 파일에 포함되지 않습니다.');
+                  if (App.xlsx.lastSkipped) App.toast(`Excel이 지원하지 않는 이미지 형식 ${App.xlsx.lastSkipped}개는 제외했습니다.`);
                 } catch (er) { console.error(er); App.toast('Excel 파일을 만들지 못했습니다.'); }
               } },
               { label: 'CSV (현재 시트)', icon: 'list', run: exportCsv },
@@ -970,7 +998,7 @@
               const x = await App.xlsx.parse(f.buf), first = x.pages[0];
               const it = col.add(Object.assign({}, first, { id: App.uid(), title: f.name.replace(/\.\w+$/, ''), folder: d.folder, active: first.id, pages: x.pages.map((pg, i) => (i ? pg : { id: pg.id, name: pg.name })) }));
               delete it.name; App.save('cur.sheets', it.id); App.go('sheet');
-              App.toast(x.skipped ? `가져왔습니다. 범위를 벗어난 ${x.skipped}개 셀은 제외했습니다.` : '새 시트 문서로 가져왔습니다.');
+              App.toast(x.skipped ? `가져왔습니다. 범위를 벗어난 ${x.skipped}개 셀은 제외했습니다.` : x.extras ? `가져왔습니다. 지원하지 않는 차트·서식·도형 ${x.extras}개는 제외했습니다.` : '새 시트 문서로 가져왔습니다.');
             } catch (er) { console.error(er); App.toast('Excel 파일을 읽을 수 없습니다.'); }
           }
           $('[data-a=imp]').onclick = async () => {

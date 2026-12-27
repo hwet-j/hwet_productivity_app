@@ -1,8 +1,8 @@
 /* 시트 확장 3: 시트 탭(여러 시트) · 시트 간 수식 참조 유지 */
 (function () {
   const L = App.sheetLib;
-  const FIELDS = ['cells', 'fmt', 'colw', 'images', 'cols', 'rows', 'tables', 'merges', 'cf', 'valid', 'charts', 'freeze'];
-  const DEF = { cells: () => ({}), fmt: () => ({}), colw: () => ({}), images: () => [], cols: () => 26, rows: () => 100, tables: () => [], merges: () => [], cf: () => [], valid: () => [], charts: () => [], freeze: () => ({ r: 0, c: 0 }) };
+  const FIELDS = ['cells', 'fmt', 'colw', 'images', 'cols', 'rows', 'tables', 'merges', 'cf', 'valid', 'charts', 'freeze', 'pivot'];
+  const DEF = { cells: () => ({}), fmt: () => ({}), colw: () => ({}), images: () => [], cols: () => 26, rows: () => 100, tables: () => [], merges: () => [], cf: () => [], valid: () => [], charts: () => [], freeze: () => ({ r: 0, c: 0 }), pivot: () => null };
   const BAD = /[\[\]:*?\/\\!']/;
 
   App.sheetExt.push((X) => {
@@ -88,13 +88,59 @@
       sum: ['합계', (v) => v.reduce((x, y) => x + y, 0)], count: ['개수', (v) => v.length], avg: ['평균', (v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0)],
       max: ['최대', (v) => (v.length ? Math.max(...v) : 0)], min: ['최소', (v) => (v.length ? Math.min(...v) : 0)],
     };
-    function pivot() {
+    // 원본 시트(cfg.src)를 읽어 집계 결과를 만듦. 문제가 있으면 안내 문구를 반환
+    function summarize(cfg) {
+      const pg = d.pages.find((p) => p.id === cfg.src); if (!pg) return '원본 시트가 삭제되어 새로고침할 수 없습니다.';
+      const fmts = (pg.id === d.active ? d.fmt : pg.fmt) || {}, book = X.eng.page(pg.id);
+      const val = (c, r) => book.val(L.refOf(c, r)), show = (c, r) => L.display(val(c, r), fmts[L.refOf(c, r)]);
+      const { c1, r1, c2, r2, rc, cc, vc } = cfg, [aggName, agg] = AGG[cfg.agg];
+      if ([rc, vc, cc].some((c) => c !== null && (c < c1 || c > c2)) || r2 <= r1) return '원본에서 피벗에 쓰던 열이나 행이 삭제되었습니다. 피벗을 다시 만들어 주세요.';
+      const data = new Map(), cols = new Set();
+      for (let r = r1 + 1; r <= r2; r++) {
+        const rk = show(rc, r), ck = cc === null ? '' : show(cc, r), v = val(vc, r);
+        if (rk === '' && v === '') continue;
+        if (cfg.agg !== 'count' && typeof v !== 'number') continue;
+        if (!data.has(rk)) data.set(rk, new Map()); cols.add(ck);
+        const m = data.get(rk); if (!m.has(ck)) m.set(ck, []); m.get(ck).push(v);
+      }
+      if (!data.size) return '집계할 숫자가 없습니다. 값 항목이나 계산 방식을 바꿔 보세요.';
+      const sortK = (x, y) => x.localeCompare(y, 'ko', { numeric: true }), rk = [...data.keys()].sort(sortK), ck = [...cols].sort(sortK);
+      if (rk.length + 2 > L.MAXR || ck.length + 2 > L.MAXC) return '결과가 시트 크기를 넘습니다.';
+      const cells = {}, fmt = {}, put = (c, r, v, style) => { const ref = L.refOf(c, r); cells[ref] = String(v); if (style) fmt[ref] = style; };
+      const hstyle = { b: 1, bg: '#dbeafe' }, numFmt = (v) => (Number.isInteger(v) ? { nf: 'number', dec: 0 } : { nf: 'number', dec: 2 });
+      const name = (k) => (k === '' ? '(비어 있음)' : k), label = (c) => show(c, r1) || L.colName(c) + '열';
+      put(0, 0, label(rc), hstyle);
+      const columns = cc === null ? [''] : ck;
+      columns.forEach((k, i) => put(i + 1, 0, cc === null ? `${label(vc)} ${aggName}` : name(k), hstyle));
+      if (cc !== null) put(columns.length + 1, 0, '총합계', hstyle);
+      const byCol = columns.map(() => []), allVals = [];
+      rk.forEach((k, r) => {
+        put(0, r + 1, name(k)); const rowAll = [];
+        columns.forEach((c, i) => { const v = data.get(k).get(c); if (!v) return; byCol[i].push(...v); rowAll.push(...v); const n = agg(v); put(i + 1, r + 1, n, numFmt(n)); });
+        allVals.push(...rowAll);
+        if (cc !== null) { const n = agg(rowAll); put(columns.length + 1, r + 1, n, Object.assign({ b: 1 }, numFmt(n))); }
+      });
+      const last = rk.length + 1;
+      put(0, last, '총합계', { b: 1, bt: 1 });
+      columns.forEach((c, i) => { const n = agg(byCol[i]); put(i + 1, last, n, Object.assign({ b: 1, bt: 1 }, numFmt(n))); });
+      if (cc !== null) { const n = agg(allVals); put(columns.length + 1, last, n, Object.assign({ b: 1, bt: 1 }, numFmt(n))); }
+      return { cells, fmt, w: columns.length + (cc === null ? 1 : 2), h: last + 1 };
+    }
+    function refresh() {
+      const cfg = d.pivot, out = summarize(cfg); if (typeof out === 'string') return App.toast(out);
+      // 이전 결과 영역만 비우고 다시 씀 (바깥에 직접 적은 내용은 유지)
+      for (let r = 0; r < cfg.h; r++) for (let c = 0; c < cfg.w; c++) { const ref = L.refOf(c, r); delete d.cells[ref]; delete d.fmt[ref]; }
+      Object.assign(d.cells, out.cells); Object.assign(d.fmt, out.fmt);
+      d.pivot = Object.assign({}, cfg, { w: out.w, h: out.h }); d.rows = Math.max(d.rows, out.h + 20); d.cols = Math.max(d.cols, out.w + 4);
+      done(); App.toast('피벗을 새로고침했습니다.');
+    }
+    function create() {
       const g = X.target(); if (g.r2 - g.r1 < 1) return App.toast('머리글과 데이터가 있는 범위를 선택해 주세요.');
       const val = (c, r) => X.eng.val(L.refOf(c, r)), show = (c, r) => L.display(val(c, r), d.fmt[L.refOf(c, r)]);
       const heads = []; for (let c = g.c1; c <= g.c2; c++) heads.push([c, show(c, g.r1) || L.colName(c) + '열']);
-      const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${App.esc(l)}</option>`).join('');
+      const opt = (list, sel) => list.map(([v, l]) => `<option value="${v}" ${String(sel) === String(v) ? 'selected' : ''}>${App.esc(l)}</option>`).join('');
       const lastNum = [...heads].reverse().find(([c]) => typeof val(c, g.r1 + 1) === 'number') || heads[heads.length - 1];
-      const { back, close } = App.overlay(`<form class="dlg ev-dlg" role="dialog" aria-modal="true"><h3>피벗 요약</h3><p class="muted">${App.sheetRange.rangeText(g)} 범위를 새 시트에 집계합니다. 원본을 바꾸면 다시 만들어야 합니다.</p>
+      const { back, close } = App.overlay(`<form class="dlg ev-dlg" role="dialog" aria-modal="true"><h3>피벗 요약</h3><p class="muted">${App.sheetRange.rangeText(g)} 범위를 새 시트에 집계합니다. 원본을 바꾼 뒤에는 피벗 시트에서 ‘피벗 → 새로고침’을 누르세요.</p>
         <div class="row"><label>행<select name="row">${opt(heads, g.c1)}</select></label><label>열 (선택)<select name="colx">${opt([['', '없음'], ...heads], '')}</select></label></div>
         <div class="row"><label>값<select name="val">${opt(heads, lastNum[0])}</select></label><label>계산<select name="agg">${opt(Object.entries(AGG).map(([k, a]) => [k, a[0]]), 'sum')}</select></label></div>
         <div class="dlg-actions"><button type="button" class="btn" data-x="cancel">취소</button><button class="btn primary">만들기</button></div></form>`,
@@ -103,42 +149,33 @@
       form.querySelector('[data-x]').onclick = close;
       form.onsubmit = (e) => {
         e.preventDefault();
-        const f = form.elements, rc = +f.row.value, cc = f.colx.value === '' ? null : +f.colx.value, vc = +f.val.value, [aggName, agg] = AGG[f.agg.value];
-        const data = new Map(), cols = new Set(), numeric = f.agg.value !== 'count';
-        for (let r = g.r1 + 1; r <= g.r2; r++) {
-          const rk = show(rc, r), ck = cc === null ? '' : show(cc, r), v = val(vc, r);
-          if (rk === '' && v === '') continue;
-          if (numeric && typeof v !== 'number') continue;
-          if (!data.has(rk)) data.set(rk, new Map()); cols.add(ck);
-          const m = data.get(rk); if (!m.has(ck)) m.set(ck, []); m.get(ck).push(v);
-        }
-        if (!data.size) return App.toast('집계할 숫자가 없습니다. 값 항목이나 계산 방식을 바꿔 보세요.');
-        const sortK = (x, y) => x.localeCompare(y, 'ko', { numeric: true }), rk = [...data.keys()].sort(sortK), ck = [...cols].sort(sortK);
-        if (rk.length + 2 > L.MAXR || ck.length + 2 > L.MAXC) return App.toast('결과가 시트 크기를 넘습니다.');
+        const f = form.elements;
+        const cfg = { src: d.active, c1: g.c1, r1: g.r1, c2: g.c2, r2: g.r2, rc: +f.row.value, cc: f.colx.value === '' ? null : +f.colx.value, vc: +f.val.value, agg: f.agg.value };
+        const out = summarize(cfg); if (typeof out === 'string') return App.toast(out);
         close();
-        const cells = {}, fmt = {}, put = (c, r, v, style) => { const ref = L.refOf(c, r); cells[ref] = String(v); if (style) fmt[ref] = style; };
-        const hstyle = { b: 1, bg: '#dbeafe' }, numFmt = (v) => (Number.isInteger(v) ? { nf: 'number', dec: 0 } : { nf: 'number', dec: 2 });
-        const name = (k) => (k === '' ? '(비어 있음)' : k), label = (c) => heads.find((h) => h[0] === c)[1];
-        put(0, 0, label(rc), hstyle);
-        const columns = cc === null ? [''] : ck;
-        columns.forEach((k, i) => put(i + 1, 0, cc === null ? `${label(vc)} ${aggName}` : name(k), hstyle));
-        if (cc !== null) put(columns.length + 1, 0, '총합계', hstyle);
-        const byCol = columns.map(() => []), allVals = [];
-        rk.forEach((k, r) => {
-          put(0, r + 1, name(k)); const rowAll = [];
-          columns.forEach((c, i) => { const v = data.get(k).get(c); if (!v) return; byCol[i].push(...v); rowAll.push(...v); const n = agg(v); put(i + 1, r + 1, n, numFmt(n)); });
-          allVals.push(...rowAll);
-          if (cc !== null) { const n = agg(rowAll); put(columns.length + 1, r + 1, n, Object.assign({ b: 1 }, numFmt(n))); }
-        });
-        const last = rk.length + 1;
-        put(0, last, '총합계', { b: 1, bt: 1 });
-        columns.forEach((c, i) => { const n = agg(byCol[i]); put(i + 1, last, n, Object.assign({ b: 1, bt: 1 }, numFmt(n))); });
-        if (cc !== null) { const n = agg(allVals); put(columns.length + 1, last, n, Object.assign({ b: 1, bt: 1 }, numFmt(n))); }
-        const p = Object.assign(blank(uniq('피벗')), { cells, fmt, colw: { 0: 130 }, rows: Math.max(100, last + 20), cols: Math.max(26, columns.length + 4) });
+        const p = Object.assign(blank(uniq('피벗')), { cells: out.cells, fmt: out.fmt, colw: { 0: 130 }, rows: Math.max(100, out.h + 20), cols: Math.max(26, out.w + 4), pivot: Object.assign(cfg, { w: out.w, h: out.h }) });
         save(); d.pages.splice(d.pages.indexOf(cur()) + 1, 0, p); load(p); done();
       };
     }
+    function pivot(r) {
+      if (!d.pivot) return create();
+      App.ctxMenu(r.left, r.bottom + 4, [{ label: '새로고침 (원본 다시 집계)', icon: 'table', run: refresh }, { label: '이 시트에서 새 피벗 만들기', icon: 'plus', run: create }]);
+    }
     if (X.tbtn) X.tbtn(App.icon('table', 16) + '피벗', '선택한 데이터를 피벗 요약으로 집계', pivot);
+    // 원본 시트의 행·열을 넣거나 지우면 피벗이 읽는 범위도 함께 이동
+    H.struct.push((kind, idx, n) => {
+      const shift = (v, end) => (n > 0 ? (v >= idx ? v + 1 : v) : v > idx || (end && v === idx) ? v - 1 : v);
+      d.pages.forEach((p) => {
+        const cfg = p.id === d.active ? d.pivot : p.pivot; if (!cfg || cfg.src !== d.active) return;
+        const next = Object.assign({}, cfg);
+        if (kind === 'row') { next.r1 = shift(cfg.r1); next.r2 = shift(cfg.r2, true); }
+        else {
+          next.c1 = shift(cfg.c1); next.c2 = shift(cfg.c2, true);
+          ['rc', 'cc', 'vc'].forEach((k) => { if (cfg[k] !== null) next[k] = n < 0 && cfg[k] === idx ? -1 : shift(cfg[k]); });
+        }
+        if (p.id === d.active) d.pivot = next; else p.pivot = next;
+      });
+    });
 
     // Ctrl+PageUp/PageDown 으로 시트 이동
     wrap.addEventListener('keydown', (e) => {
