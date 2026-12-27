@@ -21,6 +21,7 @@
       const push = (s) => { const end = len ? addDays(s, len) : s; if (end >= from && s <= to && !(e.ex || []).includes(s)) out.push({ e, start: s, end }); };
       if (!e.repeat) return push(e.date);
       const stop = e.until && e.until < to ? e.until : to; let k = 0;
+      if (e.repeat === 'rule') return App.rrule.expand(e.rule, e.date, len ? addDays(from, -len) : from, stop).forEach(push);
       if (e.repeat === 'daily' || e.repeat === 'weekly') k = Math.max(0, Math.floor((diff(e.date, from) - len) / (e.repeat === 'daily' ? 1 : 7)));
       if (e.repeat === 'weekday') { let s = e.date; for (let i = 0; s <= stop && i < 8000; i++, s = App.addPeriod(s, 'weekday')) push(s); return; }
       for (let i = 0, s = App.addPeriod(e.date, e.repeat, k); s <= stop && i < 4000; i++, s = App.addPeriod(e.date, e.repeat, ++k)) push(s);
@@ -46,7 +47,8 @@
       } else L.push(`DTSTART;VALUE=DATE:${icsDate(e.date)}`, `DTEND;VALUE=DATE:${icsDate(addDays(last, 1))}`);
       if (e.repeat) {
         const until = e.until ? `;UNTIL=${icsDate(e.until)}${e.time ? 'T235959' : ''}` : '';
-        L.push('RRULE:' + (e.repeat === 'weekday' ? 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' : `FREQ=${e.repeat.toUpperCase()}`) + until);
+        if (e.repeat === 'rule') L.push('RRULE:' + (e.until ? e.rule.split(';').filter((x) => !/^(UNTIL|COUNT)=/.test(x)).join(';') + until : e.rule));
+        else L.push('RRULE:' + (e.repeat === 'weekday' ? 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' : `FREQ=${e.repeat.toUpperCase()}`) + until);
         (e.ex || []).forEach((x) => L.push(e.time ? `EXDATE:${icsDate(x)}T${e.time.replace(':', '')}00` : `EXDATE;VALUE=DATE:${icsDate(x)}`));
       }
       L.push(`SUMMARY:${icsText(e.title)}`); if (e.loc) L.push(`LOCATION:${icsText(e.loc)}`); if (e.note) L.push(`DESCRIPTION:${icsText(e.note)}`);
@@ -64,38 +66,57 @@
       if (m[6]) { const d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])); return { date: App.iso(d), time: hm(d.getHours() * 60 + d.getMinutes()) }; }
       return { date: `${m[1]}-${m[2]}-${m[3]}`, time: m[4] ? `${m[4]}:${m[5]}` : '' };
     };
-    const out = []; let ev = null, alarm = false, skipped = 0;
+    // TZID 가 붙은 시각을 이 기기의 현지 시각으로 (알 수 없는 시간대 이름은 그대로 읽음)
+    const zoned = (v, tz) => {
+      const w = when(v); if (!w || !w.time || !tz || /Z$/.test(v)) return w;
+      try {
+        const [y, mo, d, h, mi] = [...w.date.split('-'), ...w.time.split(':')].map(Number), wall = Date.UTC(y, mo - 1, d, h, mi);
+        const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+        const offset = (t) => { const p = Object.fromEntries(f.formatToParts(t).map((x) => [x.type, +x.value])); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t; };
+        const local = new Date(wall - offset(wall - offset(wall)));
+        return { date: App.iso(local), time: hm(local.getHours() * 60 + local.getMinutes()), wall: w };
+      } catch (e) { return w; }
+    };
+    const out = [], byUid = new Map(), overrides = []; let ev = null, alarm = false, skipped = 0;
     lines.forEach((line) => {
       if (line === 'BEGIN:VEVENT') ev = {};
       else if (line === 'BEGIN:VALARM') alarm = true;
       else if (line === 'END:VALARM') alarm = false;
       else if (line === 'END:VEVENT' && ev) {
+        if (ev.start && ev.rule && ev.start.wall && ev.start.wall.date !== ev.start.date) { ev.start = ev.start.wall; if (ev.end && ev.end.wall) ev.end = ev.end.wall; } // 반복 요일이 어긋나지 않게
         if (ev.start) {
           const e = { id: App.uid(), date: ev.start.date, time: ev.start.time, title: ev.title || '제목 없음', color: COLORS[0][0], loc: ev.loc || '', note: ev.note || '' };
           if (ev.end) { if (!e.time) { const last = addDays(ev.end.date, -1); if (last > e.date) e.end = last; } else { e.endTime = ev.end.time; if (ev.end.date > e.date) e.end = ev.end.date; } }
           if (ev.rule) {
             const r = Object.fromEntries(ev.rule.split(';').map((x) => x.split('=')));
-            const simple = !r.INTERVAL || r.INTERVAL === '1';
-            if (simple && r.FREQ === 'WEEKLY' && r.BYDAY === 'MO,TU,WE,TH,FR') e.repeat = 'weekday';
-            else if (simple && RULES[(r.FREQ || '').toLowerCase()] && !(r.BYDAY || '').includes(',') && !r.BYSETPOS && !/^-?\d/.test(r.BYDAY || '')) e.repeat = r.FREQ.toLowerCase();
+            const simple = !r.INTERVAL || r.INTERVAL === '1', only = (keys) => Object.keys(r).every((k) => ['FREQ', 'INTERVAL', 'WKST', 'UNTIL', 'COUNT'].concat(keys).includes(k));
+            const freq = (r.FREQ || '').toLowerCase();
+            if (simple && r.FREQ === 'WEEKLY' && r.BYDAY === 'MO,TU,WE,TH,FR' && only(['BYDAY']) && !r.COUNT) e.repeat = 'weekday';
+            else if (simple && only([]) && RULES[freq] && !(r.COUNT && +e.date.slice(8) > 28)) e.repeat = freq;
+            else if (App.rrule.parse(ev.rule)) { e.repeat = 'rule'; e.rule = ev.rule.toUpperCase(); }
             else skipped++;
-            if (e.repeat && r.UNTIL) e.until = when(r.UNTIL).date;
-            if (e.repeat && r.COUNT) e.until = App.addPeriod(e.date, e.repeat, +r.COUNT - 1);
+            if (e.repeat && e.repeat !== 'rule' && r.UNTIL) e.until = when(r.UNTIL).date;
+            if (e.repeat && e.repeat !== 'rule' && r.COUNT) e.until = App.addPeriod(e.date, e.repeat, +r.COUNT - 1);
             if (e.repeat && ev.ex) e.ex = ev.ex;
           }
           if (ev.remind !== undefined) e.remind = ev.remind;
           out.push(e);
+          if (ev.uid && ev.rid) overrides.push([ev.uid, ev.rid]); else if (ev.uid) byUid.set(ev.uid, e);
         }
         ev = null;
       } else if (ev) {
         const i = line.indexOf(':'); if (i < 0) return;
         const key = line.slice(0, i).split(';')[0].toUpperCase(), v = line.slice(i + 1);
         if (alarm) { const m = /^-P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(v); if (key === 'TRIGGER' && m) ev.remind = (+m[1] || 0) * 1440 + (+m[2] || 0) * 60 + (+m[3] || 0); return; }
-        if (key === 'DTSTART') ev.start = when(v); else if (key === 'DTEND') ev.end = when(v);
+        const tz = (/;TZID="?([^";:]+)/i.exec(line.slice(0, i)) || [])[1];
+        if (key === 'DTSTART') ev.start = zoned(v, tz); else if (key === 'DTEND') ev.end = zoned(v, tz);
+        else if (key === 'UID') ev.uid = v; else if (key === 'RECURRENCE-ID') ev.rid = (when(v) || {}).date;
         else if (key === 'SUMMARY') ev.title = unesc(v); else if (key === 'LOCATION') ev.loc = unesc(v); else if (key === 'DESCRIPTION') ev.note = unesc(v);
         else if (key === 'RRULE') ev.rule = v; else if (key === 'EXDATE') ev.ex = (ev.ex || []).concat(v.split(',').map((x) => (when(x) || {}).date).filter(Boolean));
       }
     });
+    // 반복 중 한 회차만 바꾼 일정: 원래 회차는 빼고 바뀐 일정만 남김
+    overrides.forEach(([uid, date]) => { const m = byUid.get(uid); if (m && date) (m.ex = m.ex || []).push(date); });
     return { events: out, skipped };
   }
   App.ics = { build: toIcs, parse: fromIcs };
@@ -128,7 +149,7 @@
       <label class="chk"><input type="checkbox" name="allday"> 종일</label>
       <div class="row"><label>시작<input type="date" name="date" required></label><label class="tm">시간<input type="time" name="time"></label></div>
       <div class="row"><label>종료<input type="date" name="end"></label><label class="tm">시간<input type="time" name="endTime"></label></div>
-      <div class="row"><label>반복<select name="repeat">${opts(RULES, ev.repeat)}</select></label><label>반복 종료<input type="date" name="until"></label></div>
+      <div class="row"><label>반복<select name="repeat">${opts(ev.rule ? Object.assign({}, RULES, { rule: '사용자 지정 (가져온 규칙)' }) : RULES, ev.repeat)}</select></label><label>반복 종료<input type="date" name="until"></label></div>
       <div class="row"><label>알림<select name="remind">${opts({ '': '없음', 0: '시작 시각', 5: '5분 전', 10: '10분 전', 30: '30분 전', 60: '1시간 전', 1440: '1일 전' }, ev.remind)}</select></label><label>색상<select name="color">${COLORS.map(([c, n]) => `<option value="${c}" ${ev.color === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <input name="loc" placeholder="장소"><textarea name="note" rows="3" placeholder="설명"></textarea>
       <div class="dlg-actions">${isNew ? '' : `<button type="button" class="btn danger" data-x="del">${ev.repeat ? '반복 전체 삭제' : '삭제'}</button>${ev.repeat ? '<button type="button" class="btn" data-x="one">이 날짜만 삭제</button>' : ''}<span class="grow"></span>`}<button type="button" class="btn" data-x="cancel">취소</button><button class="btn primary">저장</button></div></form>`,
@@ -182,6 +203,7 @@
       const edit = (e, occ) => editEvent(e, occ, (d) => { if (d && !e.repeat) selected = d; render(); });
       const moveTo = (e, occStart, date, time) => { // 반복 일정은 전체를 같은 간격만큼 이동
         const delta = diff(occStart, date);
+        if (delta && e.repeat === 'rule') return App.toast('가져온 사용자 지정 반복 일정은 끌어서 옮길 수 없습니다.');
         if (delta) { e.date = addDays(e.date, delta); if (e.end) e.end = addDays(e.end, delta); if (e.until) e.until = addDays(e.until, delta); if (e.ex) e.ex = e.ex.map((x) => addDays(x, delta)); }
         if (time !== undefined && e.time) { const len = e.endTime ? mins(e.endTime) - mins(e.time) : 60; e.time = time; e.endTime = hm(Math.max(0, Math.min(1439, mins(time) + len))); }
         persist(); selected = date; render();
