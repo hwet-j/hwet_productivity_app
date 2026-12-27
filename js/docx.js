@@ -47,7 +47,7 @@
       if (t === 'SUP') n.va = 'superscript'; if (t === 'SUB') n.va = 'subscript';
       if (t === 'CODE' || t === 'PRE') n.font = 'Consolas';
       const col = App.hex6(st.color || el.getAttribute('color')); if (col) n.color = col;
-      const bg = App.hex6(st.backgroundColor); if (bg) n.shade = bg; else if (t === 'MARK') n.shade = 'FFF3BF';
+      const bg = /^T[DH]$/.test(t) ? null : App.hex6(st.backgroundColor); if (bg) n.shade = bg; else if (t === 'MARK') n.shade = 'FFF3BF';
       const face = el.getAttribute('face') || st.fontFamily; if (face) n.font = face.split(',')[0].replace(/["']/g, '').trim();
       const fs = el.getAttribute('size') ? FONT_PX[el.getAttribute('size')] : parseFloat(st.fontSize) || 0; if (fs) n.size = Math.round(fs * 1.5);
       return n;
@@ -183,6 +183,7 @@
       }
       if (!inner || !p) return inner;
       let css = '';
+      const face = attr(kid(p, 'rFonts'), 'ascii'); if (face && !/^(Malgun Gothic|맑은 고딕|Calibri|Consolas)$/.test(face)) css += `font-family:${face.replace(/["';<>]/g, '')};`;
       const col = val(p, 'color'); if (col && col !== 'auto') css += `color:#${col};`;
       const fill = attr(kid(p, 'shd'), 'fill'); if (fill && fill !== 'auto') css += `background-color:#${fill};`;
       if (kid(p, 'highlight')) css += `background-color:${val(p, 'highlight')};`;
@@ -207,9 +208,12 @@
       const closeTo = (n) => { while (stack.length > n) out += `</li></${stack.pop()}>`; };
       for (const el of parent.children) {
         if (el.localName === 'p') {
+          if (el.previousElementSibling && el.previousElementSibling.localName === 'tbl' && !el.getElementsByTagNameNS('*', 't').length && !el.getElementsByTagNameNS('*', 'br').length && !el.getElementsByTagNameNS('*', 'drawing').length) continue;
           const pp = kid(el, 'pPr'), np = kid(pp, 'numPr'), sid = val(pp, 'pStyle'), sname = styleNames[sid] || (sid || '').toLowerCase();
           const jc = val(pp, 'jc'), align = { center: 'center', right: 'right', end: 'right', both: 'justify' }[jc];
-          const css = align ? ` style="text-align:${align}"` : '';
+          const sp = kid(pp, 'spacing'), line = +attr(sp, 'line'), left = +(attr(kid(pp, 'ind'), 'left') || attr(kid(pp, 'ind'), 'start') || 0);
+          const rules = (align ? `text-align:${align};` : '') + (line && line !== 300 && line !== 240 && line !== 276 && line !== 259 && (attr(sp, 'lineRule') || 'auto') === 'auto' ? `line-height:${Math.round((line / 240) * 100) / 100};` : '') + (left && !np && !/quote/.test(sname) ? `margin-left:${Math.round(left / 15)}px;` : '');
+          const css = rules ? ` style="${rules}"` : '';
           const inner = runs(el);
           if (np && val(np, 'numId') !== '0') {
             const lvl = +(val(np, 'ilvl') || 0), tag = numFmt[val(np, 'numId')] === 'bullet' ? 'ul' : 'ol';

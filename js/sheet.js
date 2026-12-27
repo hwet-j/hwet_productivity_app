@@ -160,11 +160,32 @@
       if (cc < 0) throw '#N/A'; return arr[(row - 1) * w + cc];
     },
   };
+  const condRows = (pairs) => { // [범위, 조건, 범위, 조건…] 을 모두 만족하는 위치
+    if (!pairs.length || pairs.length % 2) throw '#VALUE!';
+    const tests = []; for (let i = 0; i < pairs.length; i += 2) tests.push([flat([pairs[i]]), crit(pairs[i + 1])]);
+    if (tests.some((t) => t[0].length !== tests[0][0].length)) throw '#VALUE!';
+    return tests[0][0].map((_, i) => i).filter((i) => tests.every(([r, f]) => f(r[i])));
+  };
+  const picks = (values, pairs) => { const v = flat([values]); return condRows(pairs).map((i) => v[i]).filter((x) => typeof x === 'number'); };
+  Object.assign(FN, {
+    TRUE: () => true, FALSE: () => false, NA: () => { throw '#N/A'; },
+    SUMIFS: (a) => sum(picks(a[0], a.slice(1))), COUNTIFS: (a) => condRows(a).length,
+    AVERAGEIFS: (a) => { const n = picks(a[0], a.slice(1)); if (!n.length) throw '#DIV/0!'; return sum(n) / n.length; },
+    MAXIFS: (a) => { const n = picks(a[0], a.slice(1)); return n.length ? Math.max(...n) : 0; },
+    MINIFS: (a) => { const n = picks(a[0], a.slice(1)); return n.length ? Math.min(...n) : 0; },
+    IFS: (a) => { for (let i = 0; i + 1 < a.length; i += 2) if (truthy(a[i])) return a[i + 1]; throw '#N/A'; },
+    SWITCH: (a) => { const t = sc(a[0]); let i = 1; for (; i + 1 < a.length; i += 2) if (sc(a[i]) === t) return a[i + 1]; if (i < a.length) return a[i]; throw '#N/A'; },
+    XLOOKUP: (a) => {
+      need(a, 3); const t = sc(a[0]), keys = flat([a[1]]), vals = flat([a[2]]), low = (v) => (typeof v === 'string' ? v.toLowerCase() : v);
+      const i = keys.findIndex((k) => low(k) === low(t)); if (i >= 0) return vals[i];
+      if (a.length > 3) return a[3]; throw '#N/A';
+    },
+  });
   FN.AVG = FN.AVERAGE; FN.CONCATENATE = FN.CONCAT;
   const FN_GROUPS = {
     '수학': 'SUM AVERAGE MIN MAX COUNT COUNTA COUNTBLANK PRODUCT SUMPRODUCT MEDIAN LARGE SMALL STDEV ROUND ROUNDUP ROUNDDOWN CEILING FLOOR ABS INT MOD POWER SQRT EXP LN LOG10 PI RAND RANDBETWEEN',
-    '조건': 'IF IFERROR AND OR NOT SUMIF COUNTIF AVERAGEIF ISNUMBER ISTEXT ISBLANK ISERROR',
-    '찾기': 'VLOOKUP HLOOKUP INDEX MATCH',
+    '조건': 'IF IFS IFERROR SWITCH AND OR NOT SUMIF SUMIFS COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS MAXIFS MINIFS ISNUMBER ISTEXT ISBLANK ISERROR',
+    '찾기': 'VLOOKUP XLOOKUP HLOOKUP INDEX MATCH',
     '텍스트': 'CONCAT TEXTJOIN LEN LEFT RIGHT MID FIND SEARCH SUBSTITUTE UPPER LOWER PROPER TRIM REPT VALUE TEXT',
     '날짜': 'TODAY NOW DATE YEAR MONTH DAY WEEKDAY',
   };

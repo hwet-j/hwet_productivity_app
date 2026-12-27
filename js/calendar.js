@@ -131,7 +131,7 @@
       <div class="row"><label>반복<select name="repeat">${opts(RULES, ev.repeat)}</select></label><label>반복 종료<input type="date" name="until"></label></div>
       <div class="row"><label>알림<select name="remind">${opts({ '': '없음', 0: '시작 시각', 5: '5분 전', 10: '10분 전', 30: '30분 전', 60: '1시간 전', 1440: '1일 전' }, ev.remind)}</select></label><label>색상<select name="color">${COLORS.map(([c, n]) => `<option value="${c}" ${ev.color === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <input name="loc" placeholder="장소"><textarea name="note" rows="3" placeholder="설명"></textarea>
-      <div class="dlg-actions">${isNew ? '' : `<button type="button" class="btn danger" data-x="del">삭제</button>${ev.repeat ? '<button type="button" class="btn" data-x="one">이 날짜만 삭제</button>' : ''}<span class="grow"></span>`}<button type="button" class="btn" data-x="cancel">취소</button><button class="btn primary">저장</button></div></form>`,
+      <div class="dlg-actions">${isNew ? '' : `<button type="button" class="btn danger" data-x="del">${ev.repeat ? '반복 전체 삭제' : '삭제'}</button>${ev.repeat ? '<button type="button" class="btn" data-x="one">이 날짜만 삭제</button>' : ''}<span class="grow"></span>`}<button type="button" class="btn" data-x="cancel">취소</button><button class="btn primary">저장</button></div></form>`,
       (k, cl) => { if (k.key === 'Escape') { k.stopPropagation(); cl(); } });
     const f = back.querySelector('form'), el = f.elements;
     ['title', 'date', 'time', 'end', 'endTime', 'until', 'loc', 'note'].forEach((n) => (el[n].value = ev[n] || ''));

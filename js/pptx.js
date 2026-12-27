@@ -41,7 +41,7 @@
       const al = algn[p.al || e.align || 'left'] || 'l';
       const bullet = p.list ? `${p.list === 'OL' ? '<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/>' : '<a:buFont typeface="Arial"/><a:buChar char="•"/>'}` : '<a:buNone/>';
       const ind = p.list ? ` marL="${emu((e.size || 24) * (p.lvl + 1))}" indent="${-emu((e.size || 24) * 0.8)}"` : ' marL="0" indent="0"';
-      return `<a:p><a:pPr algn="${al}" lvl="${p.lvl}"${ind}>${bullet}</a:pPr>${p.runs}<a:endParaRPr lang="ko-KR" sz="${Math.round((e.size || 24) * 100)}"/></a:p>`;
+      return `<a:p><a:pPr algn="${al}" lvl="${Math.min(8, p.lvl)}"${ind}>${bullet}</a:pPr>${p.runs}<a:endParaRPr lang="ko-KR" sz="${Math.round((e.size || 24) * 100)}"/></a:p>`;
     }).join('');
   }
 
@@ -196,6 +196,11 @@
             const isText = !isLine && name === 'rect' && !fc && !lc;
             if (isText && !t.html) continue;
             const e = Object.assign({ id: App.uid(), type: isText ? 'text' : 'shape', html: t.html, size: t.size || 24, align: t.align || (type === 'ctrTitle' || type === 'subTitle' ? 'center' : isText ? 'left' : 'center') }, g);
+            if (isLine && x && e.h > 4) { // 대각선은 회전한 선으로 변환
+              const dx = ['1', 'true'].includes(x.getAttribute('flipH')) ? -e.w : e.w, dy = ['1', 'true'].includes(x.getAttribute('flipV')) ? -e.h : e.h;
+              const cx = e.x + e.w / 2, cy = e.y + e.h / 2, len = Math.round(Math.hypot(dx, dy));
+              Object.assign(e, { rot: Math.round((e.rot || 0) + (Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360, x: Math.round(cx - len / 2), y: Math.round(cy - 15), w: len, h: 30 });
+            }
             if (anchor) e.valign = anchor; if (t.color || (t.html && ref('fontRef'))) e.color = t.color || ref('fontRef'); if (/title/i.test(type || '')) { e.bold = 1; e.ph = 'title'; }
             if (!isText) {
               const tail = ln && kid(ln, 'tailEnd');

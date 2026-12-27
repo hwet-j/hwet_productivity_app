@@ -177,7 +177,7 @@
           }
           const nodeOf = (id) => canvas.querySelector(`.sel-el[data-id="${id}"]`);
           function place(e) { const n = nodeOf(e.id); if (!n) return; Object.assign(n.style, { left: e.x + 'px', top: e.y + 'px', width: e.w + 'px', height: e.h + 'px', transform: e.rot ? `rotate(${e.rot}deg)` : '' }); if (e.type === 'shape') n.querySelector('svg').replaceWith(shapeSvg(e, cur())); }
-          function refreshEl(e) { const n = nodeOf(e.id); if (n) n.replaceWith(elNode(e, cur())); soon(); drawSel(); }
+          function refreshEl(e) { if (editing === e.id) stopEdit(); const n = nodeOf(e.id); if (n) n.replaceWith(elNode(e, cur())); soon(); drawSel(); }
           function drawSel(guides = []) {
             const ov = canvas.querySelector('.sel-layer'); if (!ov) return; ov.innerHTML = '';
             picked().forEach((e) => {
@@ -331,7 +331,7 @@
           function drawObjBar() {
             tobj.innerHTML = ''; const T = mk(tobj), p = picked();
             if (!p.length) { tobj.innerHTML = '<span class="tlabel">개체를 선택하면 서식 도구가 표시됩니다. Shift+클릭으로 여러 개 선택</span>'; return; }
-            const e = p[0], each = (fn) => { p.forEach((x) => { fn(x); refreshEl(x); }); drawObjBar(); };
+            const e = p[0], each = (fn) => { stopEdit(); const list = picked(); list.forEach((x) => { fn(x); refreshEl(x); }); canvas.focus({ preventScroll: true }); drawObjBar(); };
             const hasText = p.every((x) => x.type !== 'image' && !/^line/.test(x.shape || ''));
             const rich = (c, v) => { if (editing) { document.execCommand(c, false, v); const n = nodeOf(editing); cur().els.find((x) => x.id === editing).html = n.querySelector('.el-inner').innerHTML; soon(); return true; } return false; };
             if (hasText) {

@@ -6,6 +6,7 @@
   App.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   /* 저장소: IndexedDB(대용량, 이미지 지원) + 메모리 캐시. 기존 localStorage 데이터는 자동 이전 */
   const mem = new Map();
+  const JOURNAL = 'office-journal:', pending = new Map(); // 아직 IndexedDB에 확정되지 않은 키
   let db = null;
   const idbReq = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   App.ready = (async () => {
@@ -19,6 +20,17 @@
       const keys = await idbReq(st.getAllKeys()), vals = await idbReq(st.getAll());
       keys.forEach((k, i) => mem.set(k, vals[i]));
     } catch (e) { db = null; }
+    // 페이지를 닫는 순간 저장이 끝나지 않았던 데이터 복구
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const jk = localStorage.key(i);
+      if (!jk || !jk.startsWith(JOURNAL)) continue;
+      const k = jk.slice(JOURNAL.length);
+      try {
+        const v = JSON.parse(localStorage.getItem(jk)); mem.set(k, v);
+        if (db) await idbReq(db.transaction('kv', 'readwrite').objectStore('kv').put(v, k));
+        localStorage.removeItem(jk);
+      } catch (e) { /* 손상된 항목은 무시 */ }
+    }
     // 구버전(localStorage) 데이터 이전
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const lk = localStorage.key(i);
@@ -36,7 +48,8 @@
     mem.set(k, v);
     try {
       if (db) {
-        const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k);
+        const tx = db.transaction('kv', 'readwrite'), seq = (pending.get(k) || 0) + 1; pending.set(k, seq); tx.objectStore('kv').put(v, k);
+        tx.oncomplete = () => { if (pending.get(k) === seq) { pending.delete(k); localStorage.removeItem(JOURNAL + k); } };
         tx.onerror = () => App.toast('저장하지 못했습니다. 저장 공간을 확인해 주세요.');
       } else localStorage.setItem(PREFIX + k, JSON.stringify(v));
     } catch (e) { App.toast('저장 공간이 부족합니다. 백업 후 오래된 항목을 정리해 주세요.'); }
@@ -96,11 +109,13 @@
   /* 가져온 HTML에서 스크립트/이벤트 핸들러 등 위험 요소 제거 */
   App.clean = (html) => {
     const doc = new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html');
-    doc.querySelectorAll('script,iframe,object,embed,style,link,meta,base,form').forEach((n) => n.remove());
+    doc.querySelectorAll('script,iframe,frame,object,embed,style,link,meta,base,form,svg,math,template,noscript,button,textarea,select').forEach((n) => n.remove());
     doc.body.querySelectorAll('*').forEach((el) => {
       [...el.attributes].forEach((a) => {
-        const n = a.name.toLowerCase(), v = a.value.trim().toLowerCase();
-        if (n.startsWith('on') || ((n === 'href' || n === 'src') && /^(javascript|data):/.test(v) && !/^data:image\//.test(v))) el.removeAttribute(a.name);
+        const n = a.name.toLowerCase(), v = a.value.replace(/[\u0000-\u0020]/g, '').toLowerCase(); // 브라우저가 무시하는 탭·줄바꿈 제거 후 검사
+        const scheme = (/^([a-z][a-z0-9+.-]*):/.exec(v) || [])[1];
+        const badUrl = (n === 'href' && scheme && !/^(https?|mailto|tel)$/.test(scheme)) || (n === 'src' && scheme && !/^(https?|blob)$/.test(scheme) && !v.startsWith('data:image/'));
+        if (n.startsWith('on') || badUrl || /^(xlink:href|action|formaction|srcdoc)$/.test(n)) el.removeAttribute(a.name);
       });
     });
     return doc.body.innerHTML;
@@ -125,7 +140,10 @@
     return col;
   };
   App.flushAll = () => App.collections.forEach((c) => c.flush());
-  window.addEventListener('pagehide', App.flushAll);
+  window.addEventListener('pagehide', () => {
+    App.flushAll();
+    pending.forEach((seq, k) => { try { localStorage.setItem(JOURNAL + k, JSON.stringify(mem.get(k))); } catch (e) { /* 용량 초과 시 IndexedDB 저장에 맡김 */ } });
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden) App.flushAll(); });
 
   /* 폴더에 함께 담기는 파일 종류 (문서·시트·슬라이드) */
