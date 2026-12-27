@@ -1,6 +1,6 @@
 /* 할 일: 목록(프로젝트) · 하위 항목 · 반복 · 태그 · 보드 보기 */
 (function () {
-  let tasks = [], lists = [];
+  let tasks = [], lists = [], keptOpen = null;
   const persist = () => App.save('tasks', tasks);
   const saveLists = () => App.save('tasklists', lists);
   const load = () => { tasks = App.load('tasks', []); lists = App.load('tasklists', []); return tasks; };
@@ -42,7 +42,7 @@
     label: '할 일', icon: 'tasks',
     mount(root) {
       load();
-      let view = App.pref.get('task.view', 'all'), mode = App.pref.get('task.mode', 'list'), sort = App.pref.get('task.sort', 'due'), q = '', open = null, showDone = false;
+      let view = App.pref.get('task.view', 'all'), mode = App.pref.get('task.mode', 'list'), sort = App.pref.get('task.sort', 'due'), q = '', open = App.redrawing ? keptOpen : null, showDone = false;
       root.innerHTML = `
         <div class="tk-wrap"><nav class="tk-side"></nav>
           <div class="tk-main"><div class="tk-inner">
@@ -148,7 +148,7 @@
       }
 
       function drawDetail() {
-        const t = tasks.find((x) => x.id === open); detail.hidden = !t; detail.innerHTML = ''; if (!t) return;
+        keptOpen = open; const t = tasks.find((x) => x.id === open); detail.hidden = !t; detail.innerHTML = ''; if (!t) return;
         t.subs = t.subs || [];
         detail.innerHTML = `<div class="td-head"><input type="checkbox" class="d-done" ${t.done ? 'checked' : ''}><input class="d-text" value="${App.esc(t.text)}"><button class="tbtn d-x" title="닫기">${App.icon('x', 16)}</button></div>
           <label>마감일<input type="date" class="d-due" value="${t.due || ''}"></label>

@@ -39,11 +39,15 @@
       const name = n.trim(); if (!name || name === pg.name) return;
       if (name.length > 31 || BAD.test(name)) return App.toast("이름에는 [ ] : * ? / \\ ! ' 를 쓸 수 없고 31자까지 가능합니다.");
       if (d.pages.some((p) => p !== pg && same(p.name, name))) return App.toast('같은 이름의 시트가 있습니다.');
+      if (!(pg = fresh(pg))) return;
       const old = pg.name;
       rewrite((c, r, ac, ar, sn) => (sn !== null && same(sn, old) ? { c, r, sn: name } : false)); // 다른 시트의 참조도 함께 변경
       pg.name = name; done();
     }
+    // 다른 탭의 변경으로 목록이 바뀌었을 수 있어 id 로 다시 찾음
+    const fresh = (pg) => d.pages.find((p) => p.id === pg.id);
     function dup(pg) {
+      if (!(pg = fresh(pg))) return;
       save(); const src = d.pages.find((p) => p.id === pg.id);
       const copy = Object.assign(JSON.parse(JSON.stringify(Object.fromEntries(FIELDS.map((k) => [k, src[k]])))), { id: App.uid(), name: uniq(pg.name + ' (복사)') });
       d.pages.splice(d.pages.indexOf(pg) + 1, 0, copy); load(copy); done();
@@ -51,13 +55,14 @@
     async function remove(pg) {
       if (d.pages.length < 2) return App.toast('마지막 시트는 삭제할 수 없습니다.');
       if (!(await App.confirm(`"${pg.name}" 시트를 삭제합니다.\n다른 시트에서 이 시트를 참조한 수식은 #REF! 오류가 됩니다.`, { title: '시트 삭제', ok: '삭제', danger: true }))) return;
+      if (!(pg = fresh(pg)) || d.pages.length < 2) return;
       const wasActive = pg.id === d.active, idx = d.pages.indexOf(pg), next = d.pages[idx + 1] || d.pages[idx - 1];
       rewrite((c, r, ac, ar, sn) => (sn !== null && same(sn, pg.name) ? null : false));
       d.pages.splice(idx, 1);
       if (wasActive) load(next);
       done();
     }
-    function move(pg, dir) { const i = d.pages.indexOf(pg), j = i + dir; if (j < 0 || j >= d.pages.length) return; d.pages.splice(i, 1); d.pages.splice(j, 0, pg); col.touch(d); draw(); }
+    function move(pg, dir) { if (!(pg = fresh(pg))) return; const i = d.pages.indexOf(pg), j = i + dir; if (j < 0 || j >= d.pages.length) return; d.pages.splice(i, 1); d.pages.splice(j, 0, pg); col.touch(d); draw(); }
 
     /* ---- 탭 막대 ---- */
     const bar = document.createElement('div'); bar.className = 'sheet-tabs';

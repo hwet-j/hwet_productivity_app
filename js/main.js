@@ -98,13 +98,13 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
     const seen = {};
     const kept = fields().map((e) => { const k = name(e); seen[k] = (seen[k] || 0) + 1; return { k, n: seen[k], v: e.value, dirty: e.value !== initial(e), focus: e === document.activeElement, at: e.selectionStart, to: e.selectionEnd }; }).filter((x) => x.dirty || x.focus);
     const seg = [...view.querySelectorAll('.quick .seg button')].findIndex((b) => b.classList.contains('on'));
-    route();
+    App.redrawing = true; route(); App.redrawing = false; // 고른 날짜·열어 둔 할 일을 유지
     if (seg > 0) { const b = view.querySelectorAll('.quick .seg button')[seg]; if (b) b.click(); }
     const now = {};
     fields().forEach((e) => {
       const k = name(e); now[k] = (now[k] || 0) + 1;
       const x = kept.find((y) => y.k === k && y.n === now[k]); if (!x) return;
-      if (x.dirty && e.value !== x.v) { e.value = x.v; e.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (x.dirty && e.value !== x.v) { e.value = x.v; e.dispatchEvent(new Event('input', { bubbles: true })); e.addEventListener('blur', () => e.dispatchEvent(new Event('change', { bubbles: true })), { once: true }); }
       if (x.focus) { e.focus({ preventScroll: true }); try { e.setSelectionRange(x.at, x.to); } catch (err) { /* 선택을 지원하지 않는 입력 */ } }
     });
   }

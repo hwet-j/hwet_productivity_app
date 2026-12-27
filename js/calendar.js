@@ -7,6 +7,7 @@
   let events = [];
   const persist = () => App.save('events', events);
   const reload = () => (events = App.load('events', []));
+  let keptDay = null;
   const toDate = (s) => new Date(s + 'T00:00:00');
   const addDays = (s, n) => App.addPeriod(s, 'daily', n);
   const diff = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
@@ -207,7 +208,7 @@
     label: '캘린더', icon: 'calendar',
     mount(root) {
       reload(); App.tasks.reload();
-      let selected = App.today(), view = App.pref.get('cal.view', 'month');
+      let selected = App.redrawing && keptDay ? keptDay : App.today(), view = App.pref.get('cal.view', 'month');
       root.innerHTML = `
         <div class="cal-wrap"><div class="cal-main">
           <div class="head"><button class="btn ghost" data-n="-1" aria-label="이전">${App.icon('chevl', 16)}</button><h2 class="cal-title"></h2><button class="btn ghost" data-n="1" aria-label="다음">${App.icon('chevr', 16)}</button>
@@ -339,6 +340,7 @@
       }
 
       function render() {
+        keptDay = selected;
         root.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === view));
         const keep = body.querySelector('.tg-scroll'), top = keep ? keep.scrollTop : null;
         body.innerHTML = '';

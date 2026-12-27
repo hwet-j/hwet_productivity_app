@@ -97,6 +97,8 @@
       const o = byId.get(n.id); if (!o) return n;
       if ((o.updated || 0) > (n.updated || 0)) return o;
       if (App.keepPage && o.pages && n.pages && o.active !== n.active) App.keepPage(n, o.active); // 보고 있던 시트 탭은 그대로
+      // 내용이 같으면 안쪽 객체를 바꾸지 않음: 화면의 버튼·이미지가 그 객체를 붙잡고 있음
+      if (sig(o) === sig(n)) { o.updated = n.updated; return o; }
       Object.keys(o).forEach((k) => { if (!(k in n)) delete o[k]; });
       return Object.assign(o, n);
     });

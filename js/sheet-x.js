@@ -206,7 +206,13 @@
       const h = d.hidden || { r: [], c: [] }, body = host.querySelector('tbody'); unhide.hidden = !(h.r.length || h.c.length); if (!body) return;
       hiddenTrs.forEach((tr) => { if (!h.r.includes(tr.sectionRowIndex) && !hidden.has(tr.sectionRowIndex)) tr.style.display = ''; });
       hiddenTrs = h.r.map((r) => body.rows[r]).filter(Boolean); hiddenTrs.forEach((tr) => { tr.style.display = 'none'; });
-      h.c.forEach((c) => { if (c < d.cols) for (let r = 0; r < d.rows; r++) X.td(c, r).classList.add('hc'); });
+      h.c.forEach((c) => {
+        if (c < d.cols) for (let r = 0; r < d.rows; r++) {
+          const m = H.span && H.span(c, r); // 보이는 열까지 이어진 병합 셀은 글자를 숨기지 않음
+          let shown = false; if (m) for (let k = m.c1; k <= m.c2; k++) if (!h.c.includes(k)) shown = true;
+          if (!shown) X.td(c, r).classList.add('hc');
+        }
+      });
     });
 
     /* ---- 조건부 서식 ---- */

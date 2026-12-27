@@ -445,7 +445,7 @@
         }),
         open(main, d, refreshList) {
           d.cells = d.cells || {}; d.fmt = d.fmt || {}; d.colw = d.colw || {}; d.images = d.images || []; d.cols = d.cols || 26; d.rows = d.rows || 100;
-          if (!d.pages || !d.pages.length) { d.pages = [{ id: App.uid(), name: '시트1' }]; d.active = d.pages[0].id; }
+          if (!d.pages || !d.pages.length) { d.pages = [{ id: d.id + '-1', name: '시트1' }]; d.active = d.pages[0].id; }
           if (!d.pages.some((p) => p.id === d.active)) d.active = d.pages[0].id;
           d.tables = d.tables || []; d.merges = d.merges || []; d.cf = d.cf || []; d.valid = d.valid || []; d.charts = d.charts || []; d.freeze = d.freeze || { r: 0, c: 0 };
           main.innerHTML = `
@@ -597,6 +597,8 @@
             if (c >= 0 && r >= 0 && c < MAXC && r < MAXR) select(c, r, ext);
           };
           const firstCol = () => { let c = 0; while (hidCol(c)) c++; return c; };
+          const firstRow = () => { let r = 0; while (hidRow(r)) r++; return r; };
+          const selectStart = () => select(firstCol(), firstRow());
           function select(c, r, extend) {
             c = Math.max(0, Math.min(MAXC - 1, c)); r = Math.max(0, Math.min(MAXR - 1, r)); grow(c, r);
             if (H.fix) { const q = H.fix(c, r); if (q) { c = q.c; r = q.r; } }
@@ -670,7 +672,8 @@
             const v = editor.value; editor.style.display = 'none'; if (!touchOnly) queueMicrotask(park);
             const ref = editRef, pg = editPage; editRef = null; editPage = null; pt = null; paintPt();
             editor.style.opacity = ''; editor.style.pointerEvents = '';
-            if (pg && pg !== d.active) goPage(pg, ref);
+            if (pg && d.pages && !d.pages.some((p) => p.id === pg)) return App.toast('편집하던 시트가 삭제되어 입력을 반영하지 않았습니다.');
+            if (pg && d.pages && pg !== d.active) goPage(pg, ref);
             if (save && ref && v !== editText(ref)) mutate(() => setEntry(ref, v));
           }
           let enterMode = false;
@@ -712,7 +715,7 @@
           fx.addEventListener('input', () => { pt = null; paintPt(); });
           editor.addEventListener('blur', () => endEdit(true));
           let fxRefT = null, fxOrig = '';
-          const fxCommit = () => { const ref = fxRefT, pg = fxPage; fxRefT = null; fxPage = null; pt = null; paintPt(); if (pg && pg !== d.active) goPage(pg, ref); if (ref && fx.value !== fxOrig) { const v = fx.value; mutate(() => setEntry(ref, v)); } };
+          const fxCommit = () => { const ref = fxRefT, pg = fxPage; fxRefT = null; fxPage = null; pt = null; paintPt(); if (pg && d.pages && !d.pages.some((p) => p.id === pg)) return; if (pg && pg !== d.active) goPage(pg, ref); if (ref && fx.value !== fxOrig) { const v = fx.value; mutate(() => setEntry(ref, v)); } };
           fx.addEventListener('focus', () => { fxRefT = refOf(a.c, a.r); fxPage = d.active; fxOrig = fx.value; pt = null; });
           fx.addEventListener('blur', () => { fxCommit(); fx.value = editText(refOf(a.c, a.r)); });
           fx.addEventListener('keydown', (e) => {
@@ -777,7 +780,7 @@
             else if (k === 'F2') { e.preventDefault(); startEdit(); }
             else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearSel(); }
             else if (k === 'Home') { e.preventDefault(); select(firstCol(), a.r); }
-            else if (k === 'PageDown') { e.preventDefault(); let r = a.r + 20; while (hidRow(r)) r++; select(a.c, r); } else if (k === 'PageUp') { e.preventDefault(); let r = a.r - 20; while (r > 0 && hidRow(r)) r--; select(a.c, r); }
+            else if (k === 'PageDown') { e.preventDefault(); let r = a.r + 20; while (hidRow(r)) r++; select(a.c, r); } else if (k === 'PageUp') { e.preventDefault(); let r = a.r - 20; while (r > 0 && hidRow(r)) r--; select(a.c, Math.max(r, firstRow())); }
             else if (e.target === editor) { /* 글자·IME 입력은 편집기에 그대로 들어감 */ }
             else if (k.length === 1 && !e.altKey) { e.preventDefault(); startEdit(k); }
             else if (k === 'Process' || e.keyCode === 229) { startEdit(''); } // 한글 등 IME 입력: 편집기로 넘겨 조합을 이어감
@@ -1055,12 +1058,12 @@
           const ctx = {
             d, col, main, wrap, host, imgLayer, tb, tb2, H, mutate, recalc, buildGrid, rng, eachSel, td, select, setEntry, applyFmt, startEdit, refOf,
             get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get single() { return a.c === b.c && a.r === b.r; }, pointingOK: () => canPoint(), get editPageId() { return originPage(); },
-            clearUndo() { undo = []; redo = []; }, resetView() { undo = []; redo = []; selImg = null; a = { c: 0, r: 0 }; b = { c: 0, r: 0 }; buildGrid(); recalc(); renderImages(); select(0, 0); }, get colEls() { return colEls; }, updateSel,
+            clearUndo() { undo = []; redo = []; }, resetView() { undo = []; redo = []; selImg = null; a = { c: 0, r: 0 }; b = { c: 0, r: 0 }; buildGrid(); recalc(); renderImages(); selectStart(); }, get colEls() { return colEls; }, updateSel,
           };
           App.busy = () => editing || !!fxRefT; // 셀 입력 중에는 다른 탭의 변경을 미룸
           App.commitEditing = () => { if (editing) endEdit(true); else if (document.activeElement === fx) fxCommit(); };
           App.sheetExt.forEach((fn) => fn(ctx));
-          buildGrid(); recalc(); renderImages(); select(0, 0); wrap.focus({ preventScroll: true });
+          buildGrid(); recalc(); renderImages(); selectStart(); wrap.focus({ preventScroll: true });
         },
       });
     },
