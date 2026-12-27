@@ -79,8 +79,8 @@
   };
 
   // 다른 탭이 저장한 내용을 제자리에서 합침 (화면이 들고 있는 객체는 그대로 두고 값만 갱신)
-  function merge(local, incoming) {
-    const byId = new Map(local.map((x) => [x.id, x]));
+  function merge(local, incoming) { // 바뀐(추가·수정·삭제) 항목의 id 를 돌려줌
+    const byId = new Map(local.map((x) => [x.id, x])), before = new Map(local.map((x) => [x.id, JSON.stringify(x)]));
     const next = incoming.map((n) => {
       const o = byId.get(n.id); if (!o) return n;
       if ((o.updated || 0) > (n.updated || 0)) return o;
@@ -88,21 +88,41 @@
       return Object.assign(o, n);
     });
     local.length = 0; next.forEach((x) => local.push(x));
+    const changed = next.filter((x) => before.get(x.id) !== JSON.stringify(x)).map((x) => x.id), kept = new Set(next.map((x) => x.id));
+    return changed.concat([...before.keys()].filter((id) => !kept.has(id)));
   }
-  let syncTimer = null;
+  let syncTimer = null, remote = {};
+  // 입력 중이거나 대화상자가 열려 있으면 다시 그리기를 미룸
+  let typedAt = 0;
+  document.addEventListener('input', () => { typedAt = Date.now(); }, true);
+  const busy = () => {
+    if (document.querySelector('.overlay')) return true;
+    if (!document.hasFocus()) return false;
+    if (App.busy) return App.busy();
+    if (Date.now() - typedAt > 1200) return false; // 입력을 멈췄으면 바로 반영해야 옛 화면이 새 내용을 덮지 않음
+    const el = document.activeElement;
+    return !!el && (el.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(el.tagName) && el.value !== ''));
+  };
+  const applyRemote = () => {
+    clearTimeout(syncTimer);
+    if (busy()) { syncTimer = setTimeout(applyRemote, 400); return; }
+    const changes = remote; remote = {};
+    if (App.rerender) App.rerender(changes);
+  };
   if (channel) channel.onmessage = async (e) => {
     if (e.data.reload) { frozen = true; return location.reload(); }
     if (!db || frozen) return;
     const k = e.data.key, incoming = await idbReq(db.transaction('kv').objectStore('kv').get(k));
     if (!Array.isArray(incoming)) return;
     const local = mem.get(k);
-    if (!Array.isArray(local)) mem.set(k, incoming);
-    else if (JSON.stringify(local) === JSON.stringify(incoming)) return;
-    else merge(local, incoming);
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { if (App.rerender && !document.querySelector('.overlay')) App.rerender(); }, 150);
+    let ids;
+    if (!Array.isArray(local)) { mem.set(k, incoming); ids = incoming.map((x) => x.id); }
+    else ids = merge(local, incoming);
+    if (!ids.length) return;
+    remote[k] = (remote[k] || []).concat(ids);
+    clearTimeout(syncTimer); syncTimer = setTimeout(applyRemote, 150);
   };
-  document.addEventListener('keydown', (e) => { if ((e.isComposing || e.keyCode === 229) && (e.key === 'Enter' || e.key === 'Tab')) e.stopImmediatePropagation(); }, true);
+  document.addEventListener('keydown', (e) => { if ((e.isComposing || e.keyCode === 229) && (e.key === 'Enter' || e.key === 'Tab')) { e.stopImmediatePropagation(); if (e.key === 'Tab') e.preventDefault(); } }, true);
   App.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   App.pad = (n) => String(n).padStart(2, '0');
   App.iso = (d) => `${d.getFullYear()}-${App.pad(d.getMonth() + 1)}-${App.pad(d.getDate())}`;
@@ -284,6 +304,7 @@
         show(cur === it.id ? col.items[0].id : cur);
       },
     });
+    App.refreshList = () => list.render();
     let paintChip = () => {};
     function show(id) {
       cur = id; App.save('cur.' + key, id);

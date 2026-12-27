@@ -13,17 +13,18 @@
     const E = App.esc;
     const inline = (raw) => {
       const codes = [];
-      let s = E(raw).replace(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; }); // 코드 안은 변환하지 않음
+      let s = E(raw).replace(/\u0000/g, '').replace(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; }); // 코드 안은 변환하지 않음
       // 만든 태그(이미지·링크)는 따로 보관해 뒤의 굵게·태그 변환이 주소나 속성을 건드리지 않게 함
       const keep = (html) => { codes.push(html); return '\u0000' + (codes.length - 1) + '\u0000'; };
       const style = (x) => x.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/~~([^~]+)~~/g, '<s>$1</s>');
       s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, al, u) => {
+        if ((al + u).includes('\u0000')) return m; // 보관해 둔 태그가 속성 안으로 들어가면 따옴표가 깨짐
         const src = u.startsWith('img:') ? (memo.assets[u.slice(4)] || '') : /^(https?:\/\/|data:image\/)/.test(u) ? u : '';
         return src ? keep(`<img alt="${al}" src="${src}">`) : '';
       });
-      s = s.replace(/\[\[([^\]]+)\]\]/g, (m, t) => keep(`<a class="wiki" data-t="${t}">${t}</a>`));
-      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (/^(https?:\/\/|mailto:)/.test(u) ? keep(`<a href="${u}" target="_blank" rel="noopener">${style(t)}</a>`) : t));
-      s = s.replace(/https?:\/\/[^\s<\u0000]+/g, (u) => keep(u));
+      s = s.replace(/\[\[([^\]]+)\]\]/g, (m, t) => (t.includes('\u0000') ? m : keep(`<a class="wiki" data-t="${t}">${t}</a>`)));
+      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (!u.includes('\u0000') && /^(https?:\/\/|mailto:)/.test(u) ? keep(`<a href="${u}" target="_blank" rel="noopener">${style(t)}</a>`) : t));
+      s = s.replace(/https?:\/\/[^\s<\u0000]+/g, (u) => { const tail = /[*~.,)]*$/.exec(u)[0]; return keep(u.slice(0, u.length - tail.length)) + tail; });
       s = style(s);
       s = s.replace(TAG_RE, '$1<span class="tag">#$2</span>');
       const restore = (x) => x.replace(/\u0000(\d+)\u0000/g, (m, i) => restore(codes[+i]));
@@ -141,6 +142,7 @@
         const tags = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
         tagsEl.innerHTML = tags.length ? '<div class="mt-title">태그</div>' + tags.map(([t, c]) => `<button class="mv tg${st.tag === t ? ' on' : ''}" data-t="${App.esc(t)}"><span class="ml"># ${App.esc(t)}</span><span class="n">${c}</span></button>`).join('') : '';
       }
+      App.refreshList = () => renderList(); // 다른 탭에서 다른 메모가 바뀐 경우
       function renderList() {
         const items = visible(); cnt.textContent = `${items.length}개`;
         listEl.innerHTML = items.length ? '' : `<div class="empty">${st.view === 'trash' ? '휴지통이 비어 있습니다.' : '메모가 없습니다.'}</div>`;

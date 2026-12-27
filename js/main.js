@@ -69,7 +69,7 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
   App.go = (id) => { if (location.hash === '#' + id) route(); else location.hash = '#' + id; };
   function route() {
     try {
-      App.flushAll(); App.onResize = null; App.sidebarToggle = null; App.commitEditing = null;
+      App.flushAll(); App.onResize = null; App.sidebarToggle = null; App.commitEditing = null; App.busy = null; App.refreshList = null;
       const id = App.views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
       nav.querySelectorAll('.rail-btn').forEach((a) => a.classList.toggle('active', a.dataset.id === id));
       view.innerHTML = ''; document.title = App.views[id].label + ' · ' + App.name;
@@ -77,7 +77,19 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
     } catch (e) { App.fatal(e); }
   }
   addEventListener('hashchange', route);
-  App.rerender = route; // 다른 탭의 변경을 받았을 때 화면 다시 그리기
+  // 다른 탭의 변경을 받았을 때: 보고 있는 것이 실제로 바뀐 경우에만 다시 그려 선택·실행취소를 지킴
+  App.rerender = (changes) => {
+    const id = App.views[location.hash.slice(1)] ? location.hash.slice(1) : 'home', keys = Object.keys(changes);
+    const own = { docs: 'docs', sheet: 'sheets', slides: 'decks', memo: 'memos' }[id];
+    if (own) {
+      if ((changes[own] || []).includes(App.load(own === 'memos' ? 'cur.memo' : 'cur.' + own, null))) return route();
+      const listed = own === 'memos' ? ['memos', 'folders'] : ['docs', 'sheets', 'decks', 'folders'];
+      if (App.refreshList && keys.some((k) => listed.includes(k))) App.refreshList();
+      return;
+    }
+    const uses = { tasks: ['tasks', 'tasklists'], calendar: ['events', 'tasks'] }[id];
+    if (!uses || keys.some((k) => uses.includes(k))) route();
+  };
   addEventListener('resize', () => App.onResize && App.onResize());
 
   const root = document.documentElement;

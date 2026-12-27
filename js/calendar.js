@@ -384,7 +384,8 @@
           const f = await App.pickFile('.ics,text/calendar'); if (!f) return;
           const r = fromIcs(f.text); if (!r.events.length) return App.toast('가져올 일정이 없습니다.');
           const sig = (x) => [x.title, x.date, x.time, x.end || '', x.endTime || '', x.loc || '', x.note || '', x.repeat || '', x.rule || ''].join('|'); // 모두 같을 때만 중복
-          const have = new Set(events.map(sig)), add = r.events.filter((x) => !have.has(sig(x)));
+          // 이 앱이 내보낸 파일을 다시 읽으면 모양이 조금 달라지므로, 내보냈다가 읽은 모양도 중복으로 봄
+          const have = new Set(events.concat(fromIcs(toIcs(events)).events).map(sig)), add = r.events.filter((x) => !have.has(sig(x)));
           events.push(...add); persist();
           App.toast(`일정 ${add.length}개를 가져왔습니다.` + (r.skipped ? ` 지원하지 않는 반복 규칙 ${r.skipped}개는 첫 일정만 가져왔습니다.` : ''));
         }

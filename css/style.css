@@ -242,7 +242,7 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 @media (max-width:900px){.memo-app{flex-direction:column;overflow:auto}.memo-nav,.memo-list{width:100%;max-height:220px;border-right:0}.memo-edit{min-height:70vh}.m-split{flex-direction:column}.tiles{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){
   #app{flex-direction:column-reverse}#rail{width:100%;flex-direction:row;padding:0;border-top:1px solid rgba(255,255,255,.08)}
-  .brand,.rail-foot,#btn-palette{display:none}.rail-more{display:flex!important}#nav{flex-direction:row;padding:2px 4px;overflow-x:auto}.rail-btn{flex:1;min-width:58px;padding:7px 2px 5px}.rail-btn.active::before{display:none}
+  .brand,.rail-foot,#btn-palette{display:none}.rail-more{display:flex!important}#nav{flex-direction:row;padding:2px 4px;overflow-x:auto}.rail-btn{flex:1;min-width:0;padding:7px 2px 5px}.rail-btn.active::before{display:none}
   .split{flex-direction:column}.split>aside{width:100%;max-height:140px;border-right:0;border-bottom:1px solid var(--line)}
   .cal-wrap{flex-direction:column}.cal-side{width:100%;border-left:0;border-top:1px solid var(--line)}.cards{grid-template-columns:1fr}
   .page{padding:28px 22px}.thumbs{width:110px}.home{padding:24px 18px}.hero{flex-direction:column;align-items:stretch}.cmd-trigger{display:none}
@@ -422,7 +422,7 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 .rail-more{display:none!important}.rail-more .dots{font-size:20px;line-height:20px}
 @media (max-width:760px){.rail-more{display:flex!important}.quick{flex-wrap:wrap}.quick input{flex:1 1 160px}}
 /* 가져온 내용이 문서 영역 밖을 덮지 않도록 */
-.page,.el-inner,.memo-prev{contain:paint}
+.page,.el-inner,.mprev{contain:layout}
 .grid td.hc{padding:0!important;font-size:0!important;overflow:hidden}
 .tbtn[hidden]{display:none!important}
 /* 셀마다 위치 지정 레이어를 만들면 큰 시트가 느려짐: 필요한 셀에만 */

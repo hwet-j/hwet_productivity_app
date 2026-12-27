@@ -67,14 +67,18 @@
   const rnd = (n, d, f) => { const p = 10 ** d; return f(n * p) / p; };
   const roundHalf = (x) => Math.sign(x) * Math.round(Math.abs(x) + Number.EPSILON);
 
+  // 조건 함수는 '007' 같은 숫자 모양 문자도 숫자로 비교 (엑셀의 COUNTIF 와 같음)
+  const asNum = (v) => (typeof v === 'string' && v.length <= 15 && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v);
   function crit(c) {
     c = sc(c);
-    if (typeof c === 'number') return (v) => (typeof v === 'number' ? v === c : String(v).toLowerCase() === String(c));
+    if (typeof c === 'number') return (v) => (typeof asNum(v) === 'number' ? asNum(v) === c : String(v).toLowerCase() === String(c));
     const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/.exec(String(c)), op = m[1] || '=', rhs = m[2];
     const n = rhs.trim() !== '' && !isNaN(Number(rhs)) ? Number(rhs) : null;
     const re = /[*?]/.test(rhs) ? new RegExp('^' + rhs.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i') : null;
-    return (v) => {
+    return (raw) => {
+      let v = raw;
       if (n !== null) {
+        v = asNum(raw);
         if (typeof v !== 'number') return op === '<>';
         return { '=': v === n, '<>': v !== n, '<': v < n, '>': v > n, '<=': v <= n, '>=': v >= n }[op];
       }
@@ -513,7 +517,7 @@
             H.pre.forEach((fn) => fn());
             const refs = new Set([...shown, ...Object.keys(d.cells), ...Object.keys(d.fmt)]);
             H.refs.forEach((fn) => fn().forEach((x) => refs.add(x)));
-            shown = new Set(); selCells = [];
+            shown = new Set(); selCells.forEach((t) => t.classList.remove('sel', 'active')); selCells = [];
             refs.forEach((ref) => { const p = parseRef(ref); if (p && p.c < d.cols && p.r < d.rows) paint(ref, p); });
             H.recalc.forEach((fn) => fn());
             updateSel();
@@ -579,7 +583,13 @@
             if (c >= d.cols && d.cols < MAXC) { d.cols = Math.min(MAXC, c + 6); ch = true; }
             if (ch) { buildGrid(); col.touch(d); recalc(); }
           }
-          const stepTo = (dc, dr) => { const q = H.step ? H.step(a.c, a.r, dc, dr) : { c: a.c + dc, r: a.r + dr }; select(q.c, q.r); };
+          const isHidden = (c, r) => !!((tbody.rows[r] && tbody.rows[r].style.display === 'none') || (d.hidden && d.hidden.c.includes(c)));
+          const stepTo = (dc, dr, ext, from = a) => { // 숨긴 행·열은 건너뜀
+            const next = (c, r) => (H.step ? H.step(c, r, dc, dr) : { c: c + dc, r: r + dr });
+            let q = next(from.c, from.r);
+            while (q.c >= 0 && q.r >= 0 && q.c < MAXC && q.r < MAXR && isHidden(q.c, q.r)) q = next(q.c, q.r);
+            if (q.c >= 0 && q.r >= 0 && q.c < MAXC && q.r < MAXR) select(q.c, q.r, ext);
+          };
           function select(c, r, extend) {
             c = Math.max(0, Math.min(MAXC - 1, c)); r = Math.max(0, Math.min(MAXR - 1, r)); grow(c, r);
             if (H.fix) { const q = H.fix(c, r); if (q) { c = q.c; r = q.r; } }
@@ -754,7 +764,7 @@
               return;
             }
             const nav = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[k];
-            if (nav) { e.preventDefault(); const base = ext ? b : a; const q = H.step ? H.step(base.c, base.r, nav[0], nav[1]) : { c: base.c + nav[0], r: base.r + nav[1] }; select(q.c, q.r, ext); }
+            if (nav) { e.preventDefault(); const base = ext ? b : a; stepTo(nav[0], nav[1], ext, base); }
             else if (k === 'Tab') { e.preventDefault(); stepTo(ext ? -1 : 1, 0); }
             else if (k === 'Enter') { e.preventDefault(); if (ext) select(a.c, a.r - 1); else startEdit(); }
             else if (k === 'F2') { e.preventDefault(); startEdit(); }
@@ -1040,6 +1050,7 @@
             get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get single() { return a.c === b.c && a.r === b.r; }, pointingOK: () => canPoint(), get editPageId() { return originPage(); },
             clearUndo() { undo = []; redo = []; }, resetView() { undo = []; redo = []; selImg = null; a = { c: 0, r: 0 }; b = { c: 0, r: 0 }; buildGrid(); recalc(); renderImages(); select(0, 0); }, get colEls() { return colEls; }, updateSel,
           };
+          App.busy = () => editing || !!fxRefT; // 셀 입력 중에는 다른 탭의 변경을 미룸
           App.commitEditing = () => { if (editing) endEdit(true); else if (document.activeElement === fx) fxCommit(); };
           App.sheetExt.forEach((fn) => fn(ctx));
           buildGrid(); recalc(); renderImages(); select(0, 0); wrap.focus({ preventScroll: true });

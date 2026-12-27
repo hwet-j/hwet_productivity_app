@@ -56,7 +56,7 @@
     });
     H.post.push((t, c, r) => {
       const tb = tableAt(c, r); if (!tb || !tb.filter || r !== tb.r1) return;
-      const b = document.createElement('button'); b.className = 'fbtn' + (tb.hid && tb.hid[c] && tb.hid[c].length ? ' on' : ''); b.dataset.c = c; b.title = '정렬 및 필터'; b.innerHTML = tb.hid && tb.hid[c] && tb.hid[c].length ? '⏷' : '▾'; t.style.paddingRight = '24px'; t.appendChild(b);
+      const b = document.createElement('button'); b.className = 'fbtn' + (tb.hid && tb.hid[c] && tb.hid[c].length ? ' on' : ''); b.dataset.c = c; b.title = '정렬 및 필터'; b.innerHTML = tb.hid && tb.hid[c] && tb.hid[c].length ? '⏷' : '▾'; t.style.paddingRight = '24px'; t._css = null; t.appendChild(b); // 다음 그리기에서 여백이 지워지도록
     });
     // 필터로 숨겨진 행
     let hidden = new Set();
@@ -201,11 +201,11 @@
 
     /* ---- 숨긴 행·열 (Excel 파일에서 가져온 것) ---- */
     const unhide = X.tbtn('숨김 해제', '숨겨진 행·열 모두 표시', () => { mutate(() => { d.hidden = null; X.buildGrid(); }); back(); });
-    let hiddenRows = [];
+    let hiddenTrs = []; // 시트를 오가면 표가 새로 만들어지므로 번호가 아닌 행 자체를 기억
     H.recalc.push(() => {
       const h = d.hidden || { r: [], c: [] }, body = host.querySelector('tbody'); unhide.hidden = !(h.r.length || h.c.length); if (!body) return;
-      hiddenRows.forEach((r) => { if (body.rows[r] && !h.r.includes(r)) body.rows[r].style.display = ''; });
-      hiddenRows = h.r.slice(); h.r.forEach((r) => { if (body.rows[r]) body.rows[r].style.display = 'none'; });
+      hiddenTrs.forEach((tr) => { if (!h.r.includes(tr.sectionRowIndex) && !hidden.has(tr.sectionRowIndex)) tr.style.display = ''; });
+      hiddenTrs = h.r.map((r) => body.rows[r]).filter(Boolean); hiddenTrs.forEach((tr) => { tr.style.display = 'none'; });
       h.c.forEach((c) => { if (c < d.cols) for (let r = 0; r < d.rows; r++) X.td(c, r).classList.add('hc'); });
     });
 
