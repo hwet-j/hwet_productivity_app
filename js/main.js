@@ -88,8 +88,26 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
       return;
     }
     const uses = { tasks: ['tasks', 'tasklists'], calendar: ['events', 'tasks'] }[id];
-    if (!uses || keys.some((k) => uses.includes(k))) route();
+    if (!uses || keys.some((k) => uses.includes(k))) redraw();
   };
+  // 화면 전체를 다시 그려도, 적어 놓고 아직 보내지 않은 입력은 그대로 둠
+  function redraw() {
+    const fields = () => [...view.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select')];
+    const name = (e) => [e.tagName, e.className, e.getAttribute('name'), e.getAttribute('placeholder')].join('|');
+    const initial = (e) => (e.tagName === 'SELECT' ? (([...e.options].find((o) => o.defaultSelected) || e.options[0] || {}).value) : e.defaultValue);
+    const seen = {};
+    const kept = fields().map((e) => { const k = name(e); seen[k] = (seen[k] || 0) + 1; return { k, n: seen[k], v: e.value, dirty: e.value !== initial(e), focus: e === document.activeElement, at: e.selectionStart, to: e.selectionEnd }; }).filter((x) => x.dirty || x.focus);
+    const seg = [...view.querySelectorAll('.quick .seg button')].findIndex((b) => b.classList.contains('on'));
+    route();
+    if (seg > 0) { const b = view.querySelectorAll('.quick .seg button')[seg]; if (b) b.click(); }
+    const now = {};
+    fields().forEach((e) => {
+      const k = name(e); now[k] = (now[k] || 0) + 1;
+      const x = kept.find((y) => y.k === k && y.n === now[k]); if (!x) return;
+      if (x.dirty && e.value !== x.v) { e.value = x.v; e.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (x.focus) { e.focus({ preventScroll: true }); try { e.setSelectionRange(x.at, x.to); } catch (err) { /* 선택을 지원하지 않는 입력 */ } }
+    });
+  }
   addEventListener('resize', () => App.onResize && App.onResize());
 
   const root = document.documentElement;

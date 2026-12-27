@@ -43,7 +43,12 @@
     }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   })();
-  App.load = (k, d) => (mem.has(k) ? mem.get(k) : d);
+  // 아직 저장한 적 없는 목록도 같은 배열을 돌려줘야 다른 탭의 내용과 합쳐짐
+  App.load = (k, d) => {
+    if (mem.has(k)) return mem.get(k);
+    if (Array.isArray(d) && SYNC.includes(k)) mem.set(k, d);
+    return d;
+  };
   // 여러 탭이 같은 데이터를 통째로 덮어쓰지 않도록, 저장이 끝나면 다른 탭에 알림
   const SYNC = ['docs', 'sheets', 'decks', 'memos', 'tasks', 'tasklists', 'events', 'folders'];
   const channel = window.BroadcastChannel ? new BroadcastChannel('office') : null;
@@ -79,16 +84,24 @@
   };
 
   // 다른 탭이 저장한 내용을 제자리에서 합침 (화면이 들고 있는 객체는 그대로 두고 값만 갱신)
-  function merge(local, incoming) { // 바뀐(추가·수정·삭제) 항목의 id 를 돌려줌
-    const byId = new Map(local.map((x) => [x.id, x])), before = new Map(local.map((x) => [x.id, JSON.stringify(x)]));
+  // 수정 시각·빈 값·키 순서를 뺀 내용 비교용 문자열
+  const sig = (item) => JSON.stringify(item, (k, v) => {
+    if (k === 'updated' || v === null) return undefined;
+    if (typeof v !== 'object') return v;
+    const keys = Object.keys(v); if (!keys.length) return undefined;
+    return Array.isArray(v) ? v : Object.fromEntries(keys.sort().map((x) => [x, v[x]]));
+  });
+  function merge(local, incoming) { // 내용이 바뀐(추가·수정·삭제) 항목의 id 를 돌려줌
+    const byId = new Map(local.map((x) => [x.id, x])), before = new Map(local.map((x) => [x.id, sig(x)]));
     const next = incoming.map((n) => {
       const o = byId.get(n.id); if (!o) return n;
       if ((o.updated || 0) > (n.updated || 0)) return o;
+      if (App.keepPage && o.pages && n.pages && o.active !== n.active) App.keepPage(n, o.active); // 보고 있던 시트 탭은 그대로
       Object.keys(o).forEach((k) => { if (!(k in n)) delete o[k]; });
       return Object.assign(o, n);
     });
     local.length = 0; next.forEach((x) => local.push(x));
-    const changed = next.filter((x) => before.get(x.id) !== JSON.stringify(x)).map((x) => x.id), kept = new Set(next.map((x) => x.id));
+    const changed = next.filter((x) => before.get(x.id) !== sig(x)).map((x) => x.id), kept = new Set(next.map((x) => x.id));
     return changed.concat([...before.keys()].filter((id) => !kept.has(id)));
   }
   let syncTimer = null, remote = {};

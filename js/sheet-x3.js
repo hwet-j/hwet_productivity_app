@@ -5,6 +5,13 @@
   const DEF = { cells: () => ({}), fmt: () => ({}), colw: () => ({}), images: () => [], cols: () => 26, rows: () => 100, tables: () => [], merges: () => [], cf: () => [], valid: () => [], charts: () => [], freeze: () => ({ r: 0, c: 0 }), pivot: () => null, hidden: () => null };
   const BAD = /[\[\]:*?\/\\!']/;
 
+  // 다른 탭에서 받은 내용의 활성 시트를 이 화면에서 보던 시트로 바꿔 담음
+  App.keepPage = (doc, id) => {
+    const from = doc.pages.find((p) => p.id === doc.active), to = doc.pages.find((p) => p.id === id); if (!from || !to) return;
+    FIELDS.forEach((k) => { from[k] = doc[k]; if (to[k] !== undefined) doc[k] = to[k]; else delete doc[k]; delete to[k]; });
+    doc.active = id;
+  };
+
   App.sheetExt.push((X) => {
     const { d, wrap, col, H } = X;
     const cur = () => d.pages.find((p) => p.id === d.active);

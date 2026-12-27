@@ -32,6 +32,7 @@
       const sh = []; if (e.t) sh.push('inset 0 1px 0 0 #333'); if (e.b) sh.push('inset 0 -1px 0 0 #333'); if (e.l) sh.push('inset 1px 0 0 0 #333'); if (e.r) sh.push('inset -1px 0 0 0 #333');
       return sh.length ? 'box-shadow:' + sh.join(',') + ';' : 'box-shadow:none;';
     });
+    H.span = mergeAt;
     H.fix = (c, r) => { const m = mergeAt(c, r); return m && (m.c1 !== c || m.r1 !== r) ? { c: m.c1, r: m.r1 } : null; };
     H.step = (c, r, dc, dr) => {
       const m0 = mergeAt(c, r); let nc = c + dc, nr = r + dr;

@@ -73,7 +73,8 @@
     c = sc(c);
     if (typeof c === 'number') return (v) => (typeof asNum(v) === 'number' ? asNum(v) === c : String(v).toLowerCase() === String(c));
     const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/.exec(String(c)), op = m[1] || '=', rhs = m[2];
-    const n = rhs.trim() !== '' && !isNaN(Number(rhs)) ? Number(rhs) : null;
+    // 16자리 넘는 번호(카드·계좌)는 숫자로 바꾸면 값이 달라지므로 글자 그대로 비교
+    const n = rhs.trim() !== '' && !isNaN(Number(rhs)) && !/^\s*-?\d{16,}\s*$/.test(rhs) ? Number(rhs) : null;
     const re = /[*?]/.test(rhs) ? new RegExp('^' + rhs.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i') : null;
     return (raw) => {
       let v = raw;
@@ -584,12 +585,18 @@
             if (ch) { buildGrid(); col.touch(d); recalc(); }
           }
           const isHidden = (c, r) => !!((tbody.rows[r] && tbody.rows[r].style.display === 'none') || (d.hidden && d.hidden.c.includes(c)));
-          const stepTo = (dc, dr, ext, from = a) => { // 숨긴 행·열은 건너뜀
-            const next = (c, r) => (H.step ? H.step(c, r, dc, dr) : { c: c + dc, r: r + dr });
-            let q = next(from.c, from.r);
-            while (q.c >= 0 && q.r >= 0 && q.c < MAXC && q.r < MAXR && isHidden(q.c, q.r)) q = next(q.c, q.r);
-            if (q.c >= 0 && q.r >= 0 && q.c < MAXC && q.r < MAXR) select(q.c, q.r, ext);
+          const hidCol = (c) => !!(d.hidden && d.hidden.c.includes(c)), hidRow = (r) => !!(tbody.rows[r] && tbody.rows[r].style.display === 'none');
+          const stepTo = (dc, dr, ext, from = a) => { // 숨긴 행·열은 건너뛰고, 병합 셀은 한 덩어리로 지나감
+            const m = H.span && H.span(from.c, from.r);
+            let { c, r } = from;
+            if (m) {
+              if (dc) { c = dc > 0 ? m.c2 : m.c1; while (hidRow(r) && r < m.r2) r++; }
+              else { r = dr > 0 ? m.r2 : m.r1; while (hidCol(c) && c < m.c2) c++; }
+            }
+            do { c += dc; r += dr; } while (c >= 0 && r >= 0 && c < MAXC && r < MAXR && (hidCol(c) || hidRow(r)));
+            if (c >= 0 && r >= 0 && c < MAXC && r < MAXR) select(c, r, ext);
           };
+          const firstCol = () => { let c = 0; while (hidCol(c)) c++; return c; };
           function select(c, r, extend) {
             c = Math.max(0, Math.min(MAXC - 1, c)); r = Math.max(0, Math.min(MAXR - 1, r)); grow(c, r);
             if (H.fix) { const q = H.fix(c, r); if (q) { c = q.c; r = q.r; } }
@@ -766,11 +773,11 @@
             const nav = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[k];
             if (nav) { e.preventDefault(); const base = ext ? b : a; stepTo(nav[0], nav[1], ext, base); }
             else if (k === 'Tab') { e.preventDefault(); stepTo(ext ? -1 : 1, 0); }
-            else if (k === 'Enter') { e.preventDefault(); if (ext) select(a.c, a.r - 1); else startEdit(); }
+            else if (k === 'Enter') { e.preventDefault(); if (ext) stepTo(0, -1); else startEdit(); }
             else if (k === 'F2') { e.preventDefault(); startEdit(); }
             else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearSel(); }
-            else if (k === 'Home') { e.preventDefault(); select(0, a.r); }
-            else if (k === 'PageDown') { e.preventDefault(); select(a.c, a.r + 20); } else if (k === 'PageUp') { e.preventDefault(); select(a.c, a.r - 20); }
+            else if (k === 'Home') { e.preventDefault(); select(firstCol(), a.r); }
+            else if (k === 'PageDown') { e.preventDefault(); let r = a.r + 20; while (hidRow(r)) r++; select(a.c, r); } else if (k === 'PageUp') { e.preventDefault(); let r = a.r - 20; while (r > 0 && hidRow(r)) r--; select(a.c, r); }
             else if (e.target === editor) { /* 글자·IME 입력은 편집기에 그대로 들어감 */ }
             else if (k.length === 1 && !e.altKey) { e.preventDefault(); startEdit(k); }
             else if (k === 'Process' || e.keyCode === 229) { startEdit(''); } // 한글 등 IME 입력: 편집기로 넘겨 조합을 이어감
