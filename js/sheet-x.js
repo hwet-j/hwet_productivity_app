@@ -189,7 +189,25 @@
         if (g[k1] > idx) g[k1]--; if (g[k2] >= idx) g[k2]--; return g[k2] >= g[k1];
       });
     };
-    H.struct.push((kind, idx, n) => { ['tables', 'cf', 'valid', 'merges', 'charts'].forEach((k) => { d[k] = X.remap(kind, idx, n, d[k]); }); });
+    const shiftIdx = (i, idx, n) => (n > 0 ? (i >= idx ? i + n : i) : i === idx ? null : i > idx ? i - 1 : i);
+    H.struct.push((kind, idx, n) => {
+      if (kind === 'col') d.tables.forEach((t) => { // 필터 조건은 열 번호로 저장되므로 함께 이동
+        if (!t.hid) return; const next = {};
+        Object.entries(t.hid).forEach(([c, v]) => { const q = shiftIdx(+c, idx, n); if (q !== null) next[q] = v; }); t.hid = next;
+      });
+      if (d.hidden) { const k = kind === 'row' ? 'r' : 'c'; d.hidden[k] = d.hidden[k].map((i) => shiftIdx(i, idx, n)).filter((i) => i !== null); }
+      ['tables', 'cf', 'valid', 'merges', 'charts'].forEach((k) => { d[k] = X.remap(kind, idx, n, d[k]); });
+    });
+
+    /* ---- 숨긴 행·열 (Excel 파일에서 가져온 것) ---- */
+    const unhide = X.tbtn('숨김 해제', '숨겨진 행·열 모두 표시', () => { mutate(() => { d.hidden = null; X.buildGrid(); }); back(); });
+    let hiddenRows = [];
+    H.recalc.push(() => {
+      const h = d.hidden || { r: [], c: [] }, body = host.querySelector('tbody'); unhide.hidden = !(h.r.length || h.c.length); if (!body) return;
+      hiddenRows.forEach((r) => { if (body.rows[r] && !h.r.includes(r)) body.rows[r].style.display = ''; });
+      hiddenRows = h.r.slice(); h.r.forEach((r) => { if (body.rows[r]) body.rows[r].style.display = 'none'; });
+      h.c.forEach((c) => { if (c < d.cols) for (let r = 0; r < d.rows; r++) X.td(c, r).classList.add('hc'); });
+    });
 
     /* ---- 조건부 서식 ---- */
     const PRESETS = [['빨강', '#ffc9c9', '#c92a2a', '#fa5252'], ['노랑', '#fff3bf', '#e67700', '#fcc419'], ['초록', '#d3f9d8', '#2b8a3e', '#51cf66'], ['파랑', '#d0ebff', '#1864ab', '#339af0'], ['보라', '#e5dbff', '#5f3dc4', '#845ef7']];

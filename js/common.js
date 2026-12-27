@@ -44,20 +44,65 @@
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   })();
   App.load = (k, d) => (mem.has(k) ? mem.get(k) : d);
+  // 여러 탭이 같은 데이터를 통째로 덮어쓰지 않도록, 저장이 끝나면 다른 탭에 알림
+  const SYNC = ['docs', 'sheets', 'decks', 'memos', 'tasks', 'tasklists', 'events', 'folders'];
+  const channel = window.BroadcastChannel ? new BroadcastChannel('office') : null;
+  let frozen = false; // 복원 직후에는 메모리의 옛 내용이 다시 저장되지 않게 함
+  const failed = () => App.toast('저장하지 못했습니다. 저장 공간을 확인해 주세요.');
   App.save = (k, v) => {
+    if (frozen) return;
     mem.set(k, v);
     try {
       if (db) {
         const tx = db.transaction('kv', 'readwrite'), seq = (pending.get(k) || 0) + 1; pending.set(k, seq); tx.objectStore('kv').put(v, k);
-        tx.oncomplete = () => { if (pending.get(k) === seq) { pending.delete(k); localStorage.removeItem(JOURNAL + k); } };
-        tx.onerror = () => App.toast('저장하지 못했습니다. 저장 공간을 확인해 주세요.');
+        tx.oncomplete = () => { if (pending.get(k) === seq) { pending.delete(k); localStorage.removeItem(JOURNAL + k); } if (channel && SYNC.includes(k)) channel.postMessage({ key: k }); };
+        tx.onerror = tx.onabort = failed; // 용량 초과는 abort 로 옴
       } else localStorage.setItem(PREFIX + k, JSON.stringify(v));
     } catch (e) { App.toast('저장 공간이 부족합니다. 백업 후 오래된 항목을 정리해 주세요.'); }
   };
   App.dump = () => Object.fromEntries(mem);
-  App.restoreAll = async (data) => {
-    for (const [k, v] of Object.entries(data)) { mem.set(k, v); if (db) await idbReq(db.transaction('kv', 'readwrite').objectStore('kv').put(v, k)); else localStorage.setItem(PREFIX + k, JSON.stringify(v)); }
+  App.restoreAll = async (data) => { // 백업 내용으로 '대체': 백업에 없는 항목은 지움
+    frozen = true;
+    try {
+      if (db) {
+        await new Promise((res, rej) => {
+          const tx = db.transaction('kv', 'readwrite'), st = tx.objectStore('kv');
+          st.clear(); Object.entries(data).forEach(([k, v]) => st.put(v, k));
+          tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error);
+        });
+      }
+      Object.keys(localStorage).filter((k) => k.startsWith(JOURNAL) || (k.startsWith(PREFIX) && k !== PREFIX + 'theme')).forEach((k) => localStorage.removeItem(k));
+      if (!db) Object.entries(data).forEach(([k, v]) => localStorage.setItem(PREFIX + k, JSON.stringify(v)));
+      pending.clear(); mem.clear(); Object.entries(data).forEach(([k, v]) => mem.set(k, v));
+      if (channel) channel.postMessage({ reload: true });
+    } catch (e) { frozen = false; throw e; }
   };
+
+  // 다른 탭이 저장한 내용을 제자리에서 합침 (화면이 들고 있는 객체는 그대로 두고 값만 갱신)
+  function merge(local, incoming) {
+    const byId = new Map(local.map((x) => [x.id, x]));
+    const next = incoming.map((n) => {
+      const o = byId.get(n.id); if (!o) return n;
+      if ((o.updated || 0) > (n.updated || 0)) return o;
+      Object.keys(o).forEach((k) => { if (!(k in n)) delete o[k]; });
+      return Object.assign(o, n);
+    });
+    local.length = 0; next.forEach((x) => local.push(x));
+  }
+  let syncTimer = null;
+  if (channel) channel.onmessage = async (e) => {
+    if (e.data.reload) { frozen = true; return location.reload(); }
+    if (!db || frozen) return;
+    const k = e.data.key, incoming = await idbReq(db.transaction('kv').objectStore('kv').get(k));
+    if (!Array.isArray(incoming)) return;
+    const local = mem.get(k);
+    if (!Array.isArray(local)) mem.set(k, incoming);
+    else if (JSON.stringify(local) === JSON.stringify(incoming)) return;
+    else merge(local, incoming);
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { if (App.rerender && !document.querySelector('.overlay')) App.rerender(); }, 150);
+  };
+  document.addEventListener('keydown', (e) => { if ((e.isComposing || e.keyCode === 229) && (e.key === 'Enter' || e.key === 'Tab')) e.stopImmediatePropagation(); }, true);
   App.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   App.pad = (n) => String(n).padStart(2, '0');
   App.iso = (d) => `${d.getFullYear()}-${App.pad(d.getMonth() + 1)}-${App.pad(d.getDate())}`;
@@ -109,14 +154,16 @@
   /* 가져온 HTML에서 스크립트/이벤트 핸들러 등 위험 요소 제거 */
   App.clean = (html) => {
     const doc = new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html');
-    doc.querySelectorAll('script,iframe,frame,object,embed,style,link,meta,base,form,svg,math,template,noscript,button,textarea,select').forEach((n) => n.remove());
+    doc.querySelectorAll('script,iframe,frame,object,embed,style,link,meta,base,svg,math,template,noscript,textarea,select').forEach((n) => n.remove());
+    doc.body.querySelectorAll('form,button').forEach((n) => n.replaceWith(...n.childNodes)); // 감싼 태그만 벗기고 내용은 유지
     doc.body.querySelectorAll('*').forEach((el) => {
       [...el.attributes].forEach((a) => {
         const n = a.name.toLowerCase(), v = a.value.replace(/[\u0000-\u0020]/g, '').toLowerCase(); // 브라우저가 무시하는 탭·줄바꿈 제거 후 검사
         const scheme = (/^([a-z][a-z0-9+.-]*):/.exec(v) || [])[1];
         const badUrl = (n === 'href' && scheme && !/^(https?|mailto|tel)$/.test(scheme)) || (n === 'src' && scheme && !/^(https?|blob)$/.test(scheme) && !v.startsWith('data:image/'));
-        if (n.startsWith('on') || badUrl || /^(xlink:href|action|formaction|srcdoc)$/.test(n)) el.removeAttribute(a.name);
+        if (n.startsWith('on') || badUrl || /^(xlink:href|action|formaction|srcdoc|id|name)$/.test(n)) el.removeAttribute(a.name);
       });
+      if (el.style && el.hasAttribute('style')) ['position', 'z-index'].forEach((p) => el.style.removeProperty(p)); // 화면을 덮는 배치 차단
     });
     return doc.body.innerHTML;
   };
@@ -126,7 +173,7 @@
     let items = null; // 지연 로드 (저장소 준비 이후)
     let timer = null;
     const col = {
-      get items() { return items || (items = App.load(key, [])); },
+      get items() { if (!items) { items = App.load(key, null); if (!items) { items = []; mem.set(key, items); } } return items; },
       find: (id) => col.items.find((i) => i.id === id),
       add(extra) {
         const it = Object.assign({ id: App.uid(), updated: Date.now() }, make(), extra);
@@ -135,13 +182,17 @@
       remove(id) { items = col.items.filter((i) => i.id !== id); col.flush(); },
       touch(it) { it.updated = Date.now(); clearTimeout(timer); timer = setTimeout(col.flush, 300); },
       flush() { clearTimeout(timer); timer = null; if (items) App.save(key, items); },
+      dirty: () => timer !== null,
     };
     App.collections.push(col);
     return col;
   };
-  App.flushAll = () => App.collections.forEach((c) => c.flush());
+  // 바뀐 것만 저장 (안 바뀐 탭이 닫히면서 다른 탭의 내용을 덮어쓰지 않도록)
+  App.flushAll = () => App.collections.forEach((c) => c.dirty() && c.flush());
+  App.commitEditors = () => { if (App.commitEditing) App.commitEditing(); }; // 입력 중인 셀 값 확정
   window.addEventListener('pagehide', () => {
-    App.flushAll();
+    if (frozen) return;
+    App.commitEditors(); App.flushAll();
     pending.forEach((seq, k) => { try { localStorage.setItem(JOURNAL + k, JSON.stringify(mem.get(k))); } catch (e) { /* 용량 초과 시 IndexedDB 저장에 맡김 */ } });
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) App.flushAll(); });

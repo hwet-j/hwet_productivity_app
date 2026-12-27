@@ -160,8 +160,17 @@
           btn(App.icon('list', 16), '글머리 기호', () => cmd('insertUnorderedList')); btn(App.icon('olist', 16), '번호 목록', () => cmd('insertOrderedList'));
           const checklist = () => op(() => {
             let l = curBlock() && curBlock().closest('ul,ol');
-            if (!l || !page.contains(l)) { document.execCommand('insertUnorderedList'); const s = getSelection(); l = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentNode).closest('ul,ol'); }
-            if (l && page.contains(l)) l.classList.toggle('checklist');
+            if (l && page.contains(l)) { l.classList.toggle('checklist'); return; }
+            document.execCommand('insertUnorderedList');
+            const s = getSelection(), at = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentNode), li = at && at.closest('li');
+            l = li && li.parentNode; if (!l || !page.contains(l) || l.classList.contains('checklist')) return;
+            if (l.children.length === 1) { l.classList.add('checklist'); return; }
+            // 브라우저가 앞뒤의 일반 목록과 합친 경우: 현재 항목만 떼어 체크리스트로
+            const tail = []; for (let n = li.nextElementSibling; n; n = n.nextElementSibling) tail.push(n);
+            const own = document.createElement('ul'); own.className = 'checklist'; l.after(own); own.appendChild(li);
+            if (tail.length) { const rest = l.cloneNode(false); own.after(rest); rest.append(...tail); }
+            if (!l.children.length) l.remove();
+            const r = document.createRange(); r.selectNodeContents(li); r.collapse(false); s.removeAllRanges(); s.addRange(r);
           });
           btn(App.icon('check', 16), '체크리스트', checklist);
           btn(App.icon('outdent', 16), '내어쓰기', () => cmd('outdent')); btn(App.icon('indent', 16), '들여쓰기', () => cmd('indent')); sep();

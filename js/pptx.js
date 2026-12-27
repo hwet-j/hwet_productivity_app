@@ -120,10 +120,11 @@
     const theme = {}; const th = z.xml('ppt/theme/theme1.xml');
     all(th, 'clrScheme')[0] && [...all(th, 'clrScheme')[0].children].forEach((c) => { const v = c.firstElementChild; theme[c.localName] = v.getAttribute('val') && v.localName === 'srgbClr' ? v.getAttribute('val') : v.getAttribute('lastClr'); });
     Object.assign(theme, { bg1: theme.lt1, tx1: theme.dk1, bg2: theme.lt2, tx2: theme.dk2 });
+    const hex = (v) => (/^[0-9a-f]{6}$/i.test(v || '') ? '#' + v.toLowerCase() : null); // 파일의 색 값은 그대로 믿지 않음
     const color = (node) => { // solidFill → '#rrggbb'
       const f = kid(node, 'solidFill'); if (!f) return null; const c = f.firstElementChild; if (!c) return null;
       const v = c.localName === 'srgbClr' ? c.getAttribute('val') : c.localName === 'sysClr' ? c.getAttribute('lastClr') : theme[c.getAttribute('val')];
-      return v ? '#' + v.toLowerCase() : null;
+      return hex(v);
     };
     const presRels = relsOf('ppt/presentation.xml');
     const PH_DEF = { title: [60, 36, 840, 80, 44], ctrTitle: [80, 150, 800, 140, 60], subTitle: [120, 310, 720, 90, 28], body: [60, 144, 840, 350, 28] };
@@ -188,7 +189,7 @@
             const prst = kid(spPr, 'prstGeom'), name = n.localName === 'cxnSp' ? 'line' : shapeName[prst && prst.getAttribute('prst')] || 'rect';
             const ln = kid(spPr, 'ln'), isLine = name === 'line', style = kid(n, 'style');
             // 도형 색이 spPr에 없으면 테마 스타일(p:style)을 따름
-            const ref = (tag) => { const r = kid(style, tag), c = r && r.firstElementChild; if (!c || r.getAttribute('idx') === '0') return null; const v = c.localName === 'srgbClr' ? c.getAttribute('val') : theme[c.getAttribute('val')]; return v ? '#' + v.toLowerCase() : null; };
+            const ref = (tag) => { const r = kid(style, tag), c = r && r.firstElementChild; if (!c || r.getAttribute('idx') === '0') return null; return hex(c.localName === 'srgbClr' ? c.getAttribute('val') : theme[c.getAttribute('val')]); };
             const fc = color(spPr) || (!kid(spPr, 'noFill') && !kid(spPr, 'gradFill') && !kid(spPr, 'blipFill') ? ref('fillRef') : null);
             const lc = (ln && color(ln)) || (!kid(ln, 'noFill') ? ref('lnRef') : null);
             const body = kid(n, 'txBody'), t = body ? textHtml(body, ph ? def[4] : Math.round(18 * ptpx), type === 'body') : { html: '' };

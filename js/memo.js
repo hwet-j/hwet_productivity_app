@@ -14,15 +14,20 @@
     const inline = (raw) => {
       const codes = [];
       let s = E(raw).replace(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; }); // 코드 안은 변환하지 않음
+      // 만든 태그(이미지·링크)는 따로 보관해 뒤의 굵게·태그 변환이 주소나 속성을 건드리지 않게 함
+      const keep = (html) => { codes.push(html); return '\u0000' + (codes.length - 1) + '\u0000'; };
+      const style = (x) => x.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/~~([^~]+)~~/g, '<s>$1</s>');
       s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, al, u) => {
         const src = u.startsWith('img:') ? (memo.assets[u.slice(4)] || '') : /^(https?:\/\/|data:image\/)/.test(u) ? u : '';
-        return src ? `<img alt="${al}" src="${src}">` : '';
+        return src ? keep(`<img alt="${al}" src="${src}">`) : '';
       });
-      s = s.replace(/\[\[([^\]]+)\]\]/g, (m, t) => `<a class="wiki" data-t="${t}">${t}</a>`);
-      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (/^(https?:\/\/|mailto:)/.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t));
-      s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/~~([^~]+)~~/g, '<s>$1</s>');
+      s = s.replace(/\[\[([^\]]+)\]\]/g, (m, t) => keep(`<a class="wiki" data-t="${t}">${t}</a>`));
+      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (/^(https?:\/\/|mailto:)/.test(u) ? keep(`<a href="${u}" target="_blank" rel="noopener">${style(t)}</a>`) : t));
+      s = s.replace(/https?:\/\/[^\s<\u0000]+/g, (u) => keep(u));
+      s = style(s);
       s = s.replace(TAG_RE, '$1<span class="tag">#$2</span>');
-      return s.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[+i]);
+      const restore = (x) => x.replace(/\u0000(\d+)\u0000/g, (m, i) => restore(codes[+i]));
+      return restore(s);
     };
     const lines = text.replace(/\r/g, '').split('\n'), out = []; let i = 0, stack = [], ck = 0, para = [];
     const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };

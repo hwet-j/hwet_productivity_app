@@ -343,7 +343,7 @@
               T.btn('<span class="cA">A</span>', '글자 색', (b) => App.palettePop(b, (c) => { if (!(c && rich('foreColor', c))) each((x) => (x.color = c)); }, { none: '테마색' }));
               T.btn(App.icon('alignl', 16), '왼쪽 정렬', () => each((x) => (x.align = 'left'))); T.btn(App.icon('alignc', 16), '가운데 정렬', () => each((x) => (x.align = 'center'))); T.btn(App.icon('alignr', 16), '오른쪽 정렬', () => each((x) => (x.align = 'right')));
               T.sel([['top', '위 맞춤'], ['middle', '중간 맞춤'], ['bottom', '아래 맞춤']], '세로 정렬', e.valign || (e.type === 'shape' ? 'middle' : 'top'), (v) => each((x) => (x.valign = v)));
-              T.btn(App.icon('list', 16), '글머리 기호', () => { if (!rich('insertUnorderedList')) each((x) => { const d = document.createElement('div'); d.innerHTML = x.html; const ul = d.querySelector('ul,ol'); x.html = ul ? [...ul.querySelectorAll('li')].map((l) => `<div>${l.innerHTML}</div>`).join('') : '<ul>' + (d.children.length ? [...d.childNodes].map((c) => `<li>${c.innerHTML ?? App.esc(c.textContent)}</li>`).join('') : `<li>${x.html || '<br>'}</li>`) + '</ul>'; }); });
+              T.btn(App.icon('list', 16), '글머리 기호', () => { if (!rich('insertUnorderedList')) each((x) => { const d = document.createElement('div'); d.innerHTML = App.clean(x.html); const ul = d.querySelector('ul,ol'); x.html = ul ? [...ul.querySelectorAll('li')].map((l) => `<div>${l.innerHTML}</div>`).join('') : '<ul>' + (d.children.length ? [...d.childNodes].map((c) => `<li>${c.innerHTML ?? App.esc(c.textContent)}</li>`).join('') : `<li>${x.html || '<br>'}</li>`) + '</ul>'; }); });
               T.btn(App.icon('olist', 16), '번호 목록 (글 편집 중)', () => { if (!rich('insertOrderedList')) App.toast('글을 편집 중일 때 사용할 수 있습니다.'); });
               T.sep();
             }

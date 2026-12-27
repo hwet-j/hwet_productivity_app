@@ -45,7 +45,7 @@
   }
 
   function readCf(sheetXml, styles) {
-    const dxfs = kids(one(styles, 'dxfs'), 'dxf'), rgb = (e) => { const v = e && e.getAttribute('rgb'); return v ? '#' + v.slice(-6).toLowerCase() : null; };
+    const dxfs = kids(one(styles, 'dxfs'), 'dxf'), rgb = (e) => { const v = ((e && e.getAttribute('rgb')) || '').slice(-6); return /^[0-9a-f]{6}$/i.test(v) ? '#' + v.toLowerCase() : null; };
     const found = []; let skipped = 0;
     all(sheetXml, 'conditionalFormatting').forEach((cf) => {
       String(cf.getAttribute('sqref') || '').split(/\s+/).forEach((sq) => {
@@ -53,7 +53,8 @@
         kids(cf, 'cfRule').forEach((e) => {
           const type = e.getAttribute('type'), d = dxfs[+e.getAttribute('dxfId')], f = kids(e, 'formula').map((x) => x.textContent);
           const fill = one(d, 'patternFill'), font = one(d, 'font');
-          const r = Object.assign({ id: App.uid() + found.length, bg: rgb(one(fill, 'bgColor')) || rgb(one(fill, 'fgColor')) || '#fff3bf', color: rgb(one(font, 'color')) || '#1f2328', bold: !!one(font, 'b'), op: '', v1: '', v2: '' }, g);
+          const bg = rgb(one(fill, 'bgColor')) || rgb(one(fill, 'fgColor')) || '';
+          const r = Object.assign({ id: App.uid() + found.length, bg, color: rgb(one(font, 'color')) || (bg ? '#1f2328' : ''), bold: !!one(font, 'b'), op: '', v1: '', v2: '' }, g);
           const unq = (s) => (/^".*"$/.test(s || '') ? s.slice(1, -1).replace(/""/g, '"') : s);
           const op = Object.keys(OPS).find((k) => OPS[k] === e.getAttribute('operator'));
           if (type === 'cellIs' && op && f.length && f.every((s) => /^(-?[\d.]+|".*")$/.test(s))) Object.assign(r, { type: 'cmp', op, v1: unq(f[0]), v2: unq(f[1] || '') });

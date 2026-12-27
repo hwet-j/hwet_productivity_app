@@ -1,8 +1,8 @@
 /* 시트 확장 3: 시트 탭(여러 시트) · 시트 간 수식 참조 유지 */
 (function () {
   const L = App.sheetLib;
-  const FIELDS = ['cells', 'fmt', 'colw', 'images', 'cols', 'rows', 'tables', 'merges', 'cf', 'valid', 'charts', 'freeze', 'pivot'];
-  const DEF = { cells: () => ({}), fmt: () => ({}), colw: () => ({}), images: () => [], cols: () => 26, rows: () => 100, tables: () => [], merges: () => [], cf: () => [], valid: () => [], charts: () => [], freeze: () => ({ r: 0, c: 0 }), pivot: () => null };
+  const FIELDS = ['cells', 'fmt', 'colw', 'images', 'cols', 'rows', 'tables', 'merges', 'cf', 'valid', 'charts', 'freeze', 'pivot', 'hidden'];
+  const DEF = { cells: () => ({}), fmt: () => ({}), colw: () => ({}), images: () => [], cols: () => 26, rows: () => 100, tables: () => [], merges: () => [], cf: () => [], valid: () => [], charts: () => [], freeze: () => ({ r: 0, c: 0 }), pivot: () => null, hidden: () => null };
   const BAD = /[\[\]:*?\/\\!']/;
 
   App.sheetExt.push((X) => {
@@ -128,11 +128,19 @@
     }
     function refresh() {
       const cfg = d.pivot, out = summarize(cfg); if (typeof out === 'string') return App.toast(out);
-      // 이전 결과 영역만 비우고 다시 씀 (바깥에 직접 적은 내용은 유지)
-      for (let r = 0; r < cfg.h; r++) for (let c = 0; c < cfg.w; c++) { const ref = L.refOf(c, r); delete d.cells[ref]; delete d.fmt[ref]; }
-      Object.assign(d.cells, out.cells); Object.assign(d.fmt, out.fmt);
-      d.pivot = Object.assign({}, cfg, { w: out.w, h: out.h }); d.rows = Math.max(d.rows, out.h + 20); d.cols = Math.max(d.cols, out.w + 4);
-      done(); App.toast('피벗을 새로고침했습니다.');
+      // 결과가 늘어나면서 직접 적은 셀을 덮게 되면 먼저 확인
+      const hit = Object.keys(out.cells).filter((ref) => { const p = L.parseRef(ref); return (p.r >= cfg.h || p.c >= cfg.w) && d.cells[ref] !== undefined && d.cells[ref] !== ''; });
+      const apply = () => {
+        X.mutate(() => { // 이전 결과 영역만 비우고 다시 씀 (바깥에 직접 적은 내용은 유지, 실행 취소 가능)
+          for (let r = 0; r < cfg.h; r++) for (let c = 0; c < cfg.w; c++) { const ref = L.refOf(c, r); delete d.cells[ref]; delete d.fmt[ref]; }
+          Object.assign(d.cells, out.cells); Object.assign(d.fmt, out.fmt);
+          d.pivot = Object.assign({}, cfg, { w: out.w, h: out.h }); d.rows = Math.max(d.rows, out.h + 20); d.cols = Math.max(d.cols, out.w + 4);
+          X.buildGrid();
+        });
+        X.updateSel(); App.toast('피벗을 새로고침했습니다.');
+      };
+      if (!hit.length) return apply();
+      App.confirm(`집계 결과가 늘어나 직접 입력한 셀(${hit.slice(0, 5).join(', ')}${hit.length > 5 ? ' 외' : ''})을 덮어씁니다.\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.`, { title: '피벗 새로고침', ok: '덮어쓰기', danger: true }).then((ok) => ok && apply());
     }
     function create() {
       const g = X.target(); if (g.r2 - g.r1 < 1) return App.toast('머리글과 데이터가 있는 범위를 선택해 주세요.');

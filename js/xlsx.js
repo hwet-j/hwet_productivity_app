@@ -19,6 +19,8 @@
       case 'currency': return '"₩"#,##0' + z(dec ?? 0);
       case 'percent': return '0' + z(dec ?? 0) + '%';
       case 'date': return 'yyyy-mm-dd';
+      case 'time': return (f.el ? '[h]' : 'hh') + ':mm' + (f.sec ? ':ss' : '');
+      case 'datetime': return 'yyyy-mm-dd hh:mm' + (f.sec ? ':ss' : '');
       case 'text': return '@';
       default: return dec != null ? '0' + z(dec) : null;
     }
@@ -77,23 +79,26 @@
       const refs = new Set([...Object.keys(pg.cells || {}), ...Object.keys(fmt)]);
       refs.forEach((ref) => { const p = parseRef(ref); if (!p) return; if (!rows.has(p.r)) rows.set(p.r, []); rows.get(p.r).push([p.c, ref]); });
       let data = '';
+      const hid = pg.hidden || { r: [], c: [] };
+      hid.r.forEach((r) => { if (!rows.has(r)) rows.set(r, []); });
       [...rows.keys()].sort((a, b) => a - b).forEach((r) => {
-        data += `<row r="${r + 1}">`;
+        data += `<row r="${r + 1}"${hid.r.includes(r) ? ' hidden="1"' : ''}>`;
         rows.get(r).sort((a, b) => a[0] - b[0]).forEach(([, ref]) => {
           const raw = (pg.cells || {})[ref], f = fmt[ref], s = st.of(f), sa = s ? ` s="${s}"` : '';
           if (raw == null || raw === '') { data += `<c r="${ref}"${sa}/>`; return; }
           const v = val(ref);
           if (typeof raw === 'string' && raw[0] === '=') {
             let formula = mapRefs(raw.slice(1), (c, row, ac, ar, sn) => (sn !== null && renamed.has(sn.toLowerCase()) && renamed.get(sn.toLowerCase()) !== sn ? { c, r: row, sn: renamed.get(sn.toLowerCase()) } : false));
-            formula = formula.replace(/\bAVG\(/gi, 'AVERAGE(').replace(/\bCONCAT\(/gi, 'CONCATENATE(');
+            // Excel 2010 이후 함수는 파일에 _xlfn. 접두사가 있어야 인식됨 (문자열 안은 바꾸지 않음)
+            formula = formula.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(/\bAVG\(/gi, 'AVERAGE(').replace(/(?<![A-Za-z0-9_.])(CONCAT|CONCATENATE|TEXTJOIN|IFS|SWITCH|MAXIFS|MINIFS|XLOOKUP)\(/gi, (m, fn) => '_xlfn.' + (/^concatenate$/i.test(fn) ? 'CONCAT' : fn.toUpperCase()) + '('))).join('');
             const t = typeof v === 'number' ? '' : typeof v === 'boolean' ? ' t="b"' : String(v).startsWith('#') ? ' t="e"' : ' t="str"';
             data += `<c r="${ref}"${sa}${t}><f>${X(formula)}</f><v>${X(typeof v === 'boolean' ? +v : v)}</v></c>`;
           } else if (typeof v === 'number') data += `<c r="${ref}"${sa}><v>${v}</v></c>`;
-          else data += `<c r="${ref}"${sa} t="inlineStr"><is><t xml:space="preserve">${X(raw)}</t></is></c>`;
+          else data += `<c r="${ref}"${sa} t="inlineStr"><is><t xml:space="preserve">${X(String(raw).replace(/^'/, ''))}</t></is></c>`;
         });
         data += '</row>';
       });
-      const cols = Object.entries(pg.colw || {}).map(([c, w]) => [+c, w]).sort((a, b) => a[0] - b[0]);
+      const cols = [...new Set([...Object.keys(pg.colw || {}).map(Number), ...hid.c])].map((c) => [c, (pg.colw || {})[c] || 100]).sort((a, b) => a[0] - b[0]);
       const fz = pg.freeze || {}, pane = fz.r || fz.c ? `<pane${fz.c ? ` xSplit="${fz.c}"` : ''}${fz.r ? ` ySplit="${fz.r}"` : ''} topLeftCell="${refOf(fz.c || 0, fz.r || 0)}" activePane="${fz.r && fz.c ? 'bottomRight' : fz.r ? 'bottomLeft' : 'topRight'}" state="frozen"/>` : '';
       const rg = (g) => `${refOf(g.c1, g.r1)}:${refOf(g.c2, g.r2)}`;
       const filter = (pg.tables || []).find((t) => t.filter);
@@ -101,7 +106,7 @@
       const dr = App.xlsxDraw.drawing(pg, names[n], val, files, count); skipped += dr.skipped;
       if (dr.n) files[`xl/worksheets/_rels/sheet${n + 1}.xml.rels`] = `${HEAD}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}drawing" Target="../drawings/drawing${dr.n}.xml"/></Relationships>`;
       const valid = (pg.valid || []).filter((v) => v.list.join(',').length < 250);
-      files[`xl/worksheets/sheet${n + 1}.xml`] = `${HEAD}<worksheet ${NS}><sheetViews><sheetView workbookViewId="0"${n === 0 ? ' tabSelected="1"' : ''}>${pane}</sheetView></sheetViews><sheetFormatPr defaultColWidth="13.6" defaultRowHeight="19.5" customHeight="1"/>${cols.length ? `<cols>${cols.map(([c, w]) => `<col min="${c + 1}" max="${c + 1}" width="${(Math.max(w - 5, 1) / 7).toFixed(2)}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${data}</sheetData>${filter ? `<autoFilter ref="${rg(filter)}"/>` : ''}${(pg.merges || []).length ? `<mergeCells count="${pg.merges.length}">${pg.merges.map((m) => `<mergeCell ref="${rg(m)}"/>`).join('')}</mergeCells>` : ''}${App.xlsxDraw.cfXml(pg.cf, st.dxfs)}${valid.length ? `<dataValidations count="${valid.length}">${valid.map((v) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${rg(v)}"><formula1>"${X(v.list.join(','))}"</formula1></dataValidation>`).join('')}</dataValidations>` : ''}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${dr.n ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+      files[`xl/worksheets/sheet${n + 1}.xml`] = `${HEAD}<worksheet ${NS}><sheetViews><sheetView workbookViewId="0"${n === 0 ? ' tabSelected="1"' : ''}>${pane}</sheetView></sheetViews><sheetFormatPr defaultColWidth="13.6" defaultRowHeight="19.5" customHeight="1"/>${cols.length ? `<cols>${cols.map(([c, w]) => `<col min="${c + 1}" max="${c + 1}" width="${(Math.max(w - 5, 1) / 7).toFixed(2)}" customWidth="1"${hid.c.includes(c) ? ' hidden="1"' : ''}/>`).join('')}</cols>` : ''}<sheetData>${data}</sheetData>${filter ? `<autoFilter ref="${rg(filter)}"/>` : ''}${(pg.merges || []).length ? `<mergeCells count="${pg.merges.length}">${pg.merges.map((m) => `<mergeCell ref="${rg(m)}"/>`).join('')}</mergeCells>` : ''}${App.xlsxDraw.cfXml(pg.cf, st.dxfs)}${valid.length ? `<dataValidations count="${valid.length}">${valid.map((v) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${rg(v)}"><formula1>"${X(v.list.join(','))}"</formula1></dataValidation>`).join('')}</dataValidations>` : ''}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${dr.n ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
     });
     files['xl/workbook.xml'] = `${HEAD}<workbook ${NS}><bookViews><workbookView activeTab="0"/></bookViews><sheets>${names.map((n, i) => `<sheet name="${X(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${defined.length ? `<definedNames>${defined.join('')}</definedNames>` : ''}<calcPr fullCalcOnLoad="1"/></workbook>`;
     files['xl/styles.xml'] = st.xml();
@@ -116,19 +121,23 @@
   const all = (n, name) => (n ? [...n.getElementsByTagNameNS('*', name)] : []);
   const one = (n, name) => all(n, name)[0];
   const kids = (n, name) => (n ? [...n.children].filter((c) => c.localName === name) : []);
-  const BUILTIN = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 22: 'yyyy-mm-dd hh:mm', 49: '@' };
+  const BUILTIN = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 18: 'h:mm', 19: 'h:mm:ss', 20: 'h:mm', 21: 'h:mm:ss', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss', 14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 22: 'yyyy-mm-dd hh:mm', 49: '@' };
   function fmtFromCode(code) {
     if (!code || code === 'General') return {};
     if (code === '@') return { nf: 'text' };
     const plain = code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
     const dec = (/\.(0+)/.exec(plain) || [, ''])[1].length;
+    const elapsed = /\[h+\]/i.test(code), body = code.replace(/"[^"]*"|\\./g, '').replace(/\[(?!h+\]|m+\]|s+\])[^\]]*\]/gi, '');
+    if (/h|s/i.test(body.replace(/General/i, '')) && !/[0#?]/.test(body.replace(/s\.0+/i, 's'))) {
+      const o = { nf: /[yd]/i.test(body) ? 'datetime' : 'time' }; if (elapsed) o.el = 1; if (/s/i.test(body)) o.sec = 1; return o;
+    }
     if (/[ymd]/i.test(plain) && !/[0#]/.test(plain)) return { nf: 'date' };
     if (plain.includes('%')) return { nf: 'percent', dec };
     if (/₩|\$|\\\\|€|¥/.test(code)) return { nf: 'currency', dec };
     if (plain.includes(',')) return { nf: 'number', dec };
     return dec ? { dec } : {};
   }
-  const rgb = (c) => { const v = c && c.getAttribute('rgb'); return v ? '#' + v.slice(-6).toLowerCase() : null; };
+  const rgb = (c) => { const v = ((c && c.getAttribute('rgb')) || '').slice(-6); return /^[0-9a-f]{6}$/i.test(v) ? '#' + v.toLowerCase() : null; };
 
   async function parse(buf) {
     const { parseRef, refOf, shiftFormula, MAXC, MAXR } = L();
@@ -170,8 +179,15 @@
           else if (t === 'b') raw = v && v.textContent === '1' ? 'TRUE' : 'FALSE';
           else raw = v ? v.textContent : '';
         }
+        // 파일에서 '문자'인 값은 수식이나 숫자로 바뀌지 않게 표시
+        if (!fe && (t === 's' || t === 'inlineStr' || t === 'str') && (raw[0] === '=' || raw[0] === "'" || (raw.trim() !== '' && !isNaN(Number(raw))))) raw = "'" + raw;
         if (raw !== '') { pg.cells[ref] = raw; mc = Math.max(mc, p.c); mr = Math.max(mr, p.r); }
       });
+      const hid = { r: all(x, 'row').filter((e) => /^(1|true)$/.test(e.getAttribute('hidden'))).map((e) => +e.getAttribute('r') - 1).filter((r) => r >= 0 && r < MAXR), c: [] };
+      all(x, 'col').forEach((e) => { if (/^(1|true)$/.test(e.getAttribute('hidden'))) for (let i = +e.getAttribute('min') - 1; i < Math.min(+e.getAttribute('max'), MAXC); i++) hid.c.push(i); });
+      // 필터로 숨겨진 행은 필터 조건이 옮겨지지 않으므로 표시함
+      if (one(x, 'filterColumn')) hid.r = [];
+      if (hid.r.length || hid.c.length) pg.hidden = hid;
       all(x, 'col').forEach((e) => { const w = +e.getAttribute('width'); if (!w) return; for (let i = +e.getAttribute('min') - 1; i < Math.min(+e.getAttribute('max'), 60); i++) pg.colw[i] = Math.round(w * 7 + 5); });
       all(x, 'mergeCell').forEach((e) => { const g = range(e.getAttribute('ref')); if (g) pg.merges.push(g); });
       const pane = one(x, 'pane'); if (pane && /frozen/.test(pane.getAttribute('state') || '')) pg.freeze = { r: +pane.getAttribute('ySplit') || 0, c: +pane.getAttribute('xSplit') || 0 };

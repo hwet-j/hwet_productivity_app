@@ -102,7 +102,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);
 .grid th{position:sticky;top:0;z-index:4;background:var(--panel2);border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:600;font-size:11.5px;color:var(--muted);height:26px;overflow:hidden;cursor:pointer}
 .grid th.rh{left:0;top:auto;z-index:3}.grid th.corner{left:0;z-index:5}
 .rz{position:absolute;right:0;top:0;width:6px;height:100%;cursor:col-resize}.rz:hover{background:var(--accent)}
-.grid td{height:26px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 7px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:cell;position:relative}
+.grid td{height:26px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 7px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:cell}
 .grid td.num{text-align:right}.grid td.err{color:var(--danger)}
 .grid td.sel::after{content:'';position:absolute;inset:0;background:color-mix(in srgb,var(--accent) 16%,transparent);pointer-events:none}
 .grid td.active{outline:2px solid var(--accent);outline-offset:-2px}.grid td.active::after{background:none}
@@ -132,7 +132,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);
 .cmd-trigger:hover{border-color:var(--muted);color:var(--text)}
 .quick{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 16px;box-shadow:var(--shadow-sm);margin-bottom:22px}
 .quick:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
-.quick input{flex:1;border:0!important;box-shadow:none!important;background:transparent!important;font-size:15px;padding:8px 0!important}
+.quick input{flex:1;min-width:0;border:0!important;box-shadow:none!important;background:transparent!important;font-size:15px;padding:8px 0!important}
 .seg{display:inline-flex;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:2px}
 .seg button{border:0;background:none;border-radius:7px;padding:4px 12px;cursor:pointer;color:var(--muted);font-weight:500}
 .seg button.on{background:var(--panel);color:var(--text);box-shadow:var(--shadow-sm)}
@@ -242,7 +242,7 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 @media (max-width:900px){.memo-app{flex-direction:column;overflow:auto}.memo-nav,.memo-list{width:100%;max-height:220px;border-right:0}.memo-edit{min-height:70vh}.m-split{flex-direction:column}.tiles{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){
   #app{flex-direction:column-reverse}#rail{width:100%;flex-direction:row;padding:0;border-top:1px solid rgba(255,255,255,.08)}
-  .brand,.rail-foot,#btn-palette{display:none}#nav{flex-direction:row;padding:2px 4px;overflow-x:auto}.rail-btn{flex:1;min-width:58px;padding:7px 2px 5px}.rail-btn.active::before{display:none}
+  .brand,.rail-foot,#btn-palette{display:none}.rail-more{display:flex!important}#nav{flex-direction:row;padding:2px 4px;overflow-x:auto}.rail-btn{flex:1;min-width:58px;padding:7px 2px 5px}.rail-btn.active::before{display:none}
   .split{flex-direction:column}.split>aside{width:100%;max-height:140px;border-right:0;border-bottom:1px solid var(--line)}
   .cal-wrap{flex-direction:column}.cal-side{width:100%;border-left:0;border-top:1px solid var(--line)}.cards{grid-template-columns:1fr}
   .page{padding:28px 22px}.thumbs{width:110px}.home{padding:24px 18px}.hero{flex-direction:column;align-items:stretch}.cmd-trigger{display:none}
@@ -418,3 +418,12 @@ body.focus #rail,body.focus .split>aside,body.focus .memo-nav,body.focus .memo-l
 .task-add{flex-wrap:wrap}.task-add input[name=text]{flex:1 1 100%}
 }
 .main-stage .sel-el,.sel-box .h,.sel-box .rot{touch-action:none}
+
+.rail-more{display:none!important}.rail-more .dots{font-size:20px;line-height:20px}
+@media (max-width:760px){.rail-more{display:flex!important}.quick{flex-wrap:wrap}.quick input{flex:1 1 160px}}
+/* 가져온 내용이 문서 영역 밖을 덮지 않도록 */
+.page,.el-inner,.memo-prev{contain:paint}
+.grid td.hc{padding:0!important;font-size:0!important;overflow:hidden}
+.tbtn[hidden]{display:none!important}
+/* 셀마다 위치 지정 레이어를 만들면 큰 시트가 느려짐: 필요한 셀에만 */
+.grid td.sel,.grid td.active,.grid td:has(>.fbtn){position:relative}

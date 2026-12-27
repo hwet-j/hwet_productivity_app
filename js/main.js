@@ -7,7 +7,7 @@
   // 새 버전이 활성화되면 한 번만 자동 새로고침 (저장되지 않은 내용은 먼저 저장)
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloaded) return; reloaded = true;
-    try { window.App && App.flushAll(); } catch (e) { /* 무시 */ }
+    try { window.App && (App.commitEditors(), App.flushAll()); } catch (e) { /* 무시 */ }
     location.reload();
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
@@ -69,7 +69,7 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
   App.go = (id) => { if (location.hash === '#' + id) route(); else location.hash = '#' + id; };
   function route() {
     try {
-      App.flushAll(); App.onResize = null; App.sidebarToggle = null;
+      App.flushAll(); App.onResize = null; App.sidebarToggle = null; App.commitEditing = null;
       const id = App.views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
       nav.querySelectorAll('.rail-btn').forEach((a) => a.classList.toggle('active', a.dataset.id === id));
       view.innerHTML = ''; document.title = App.views[id].label + ' · ' + App.name;
@@ -77,6 +77,7 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
     } catch (e) { App.fatal(e); }
   }
   addEventListener('hashchange', route);
+  App.rerender = route; // 다른 탭의 변경을 받았을 때 화면 다시 그리기
   addEventListener('resize', () => App.onResize && App.onResize());
 
   const root = document.documentElement;
@@ -105,9 +106,20 @@ addEventListener('unhandledrejection', (e) => { const v = document.getElementByI
         if (j.version === 1) { if (k.startsWith('office:') && k !== 'office:theme') data[k.slice(7)] = JSON.parse(v); }
         else data[k] = v;
       });
+      const lists = ['docs', 'sheets', 'decks', 'memos', 'tasks', 'tasklists', 'events', 'folders'];
+      if (lists.some((k) => k in data && !(Array.isArray(data[k]) && data[k].every((x) => x && typeof x === 'object')))) throw 0;
       await App.restoreAll(data); location.reload();
     } catch (e) { App.toast('올바른 백업 파일이 아닙니다.'); }
   });
+
+  /* 좁은 화면: 아래쪽 막대의 '더보기'에 검색·테마·백업·복원 */
+  const more = document.createElement('button'); more.className = 'rail-btn rail-more'; more.id = 'btn-more';
+  more.innerHTML = `<span class="dots">⋯</span><span>더보기</span>`; nav.appendChild(more);
+  more.onclick = () => {
+    const r = more.getBoundingClientRect(), click = (id) => () => $(id) && $(id).click();
+    App.ctxMenu(r.right - 180, r.top - 4, [{ label: '검색', icon: 'search', run: () => App.palette() }, { label: root.dataset.theme === 'dark' ? '라이트 모드' : '다크 모드', icon: root.dataset.theme === 'dark' ? 'sun' : 'moon', run: click('btn-theme') },
+      { label: '전체 백업', icon: 'download', run: click('btn-export') }, { label: '백업 복원', icon: 'upload', run: click('btn-import') }].concat($('btn-install') && !$('btn-install').hidden ? [{ label: '앱 설치', icon: 'install', run: click('btn-install') }] : []));
+  };
 
   /* 앱 설치 버튼 */
   let deferred = null; const ib = $('btn-install');

@@ -48,6 +48,8 @@
       if (e.repeat) {
         const until = e.until ? `;UNTIL=${icsDate(e.until)}${e.time ? 'T235959' : ''}` : '';
         if (e.repeat === 'rule') L.push('RRULE:' + (e.until ? e.rule.split(';').filter((x) => !/^(UNTIL|COUNT)=/.test(x)).join(';') + until : e.rule));
+        else if (e.repeat === 'monthly' && +e.date.slice(8) > 28) L.push(`RRULE:FREQ=MONTHLY;BYMONTHDAY=${Array.from({ length: +e.date.slice(8) - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1` + until);
+        else if (e.repeat === 'yearly' && e.date.slice(5) === '02-29') L.push('RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1' + until);
         else L.push('RRULE:' + (e.repeat === 'weekday' ? 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' : `FREQ=${e.repeat.toUpperCase()}`) + until);
         (e.ex || []).forEach((x) => L.push(e.time ? `EXDATE:${icsDate(x)}T${e.time.replace(':', '')}00` : `EXDATE;VALUE=DATE:${icsDate(x)}`));
       }
@@ -84,6 +86,18 @@
       else if (line === 'END:VALARM') alarm = false;
       else if (line === 'END:VEVENT' && ev) {
         if (ev.start && ev.rule && ev.start.wall && ev.start.wall.date !== ev.start.date) { ev.start = ev.start.wall; if (ev.end && ev.end.wall) ev.end = ev.end.wall; } // 반복 요일이 어긋나지 않게
+        if (ev.cancel) { // 취소된 일정: 반복의 한 회차면 그 날짜만 제외
+          if (ev.uid && ev.rid) overrides.push([ev.uid, ev.rid]);
+          ev = null; return;
+        }
+        if (ev.start && !ev.end && ev.duration) {
+          const m = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(ev.duration);
+          if (m) {
+            const days = (+m[1] || 0) * 7 + (+m[2] || 0), minutes = (+m[3] || 0) * 60 + (+m[4] || 0);
+            if (ev.start.time) { const t = mins(ev.start.time) + minutes; ev.end = { date: addDays(ev.start.date, days + Math.floor(t / 1440)), time: hm(t % 1440) }; }
+            else if (days) ev.end = { date: addDays(ev.start.date, days), time: '' };
+          }
+        }
         if (ev.start) {
           const e = { id: App.uid(), date: ev.start.date, time: ev.start.time, title: ev.title || '제목 없음', color: COLORS[0][0], loc: ev.loc || '', note: ev.note || '' };
           if (ev.end) { if (!e.time) { const last = addDays(ev.end.date, -1); if (last > e.date) e.end = last; } else { e.endTime = ev.end.time; if (ev.end.date > e.date) e.end = ev.end.date; } }
@@ -92,7 +106,7 @@
             const simple = !r.INTERVAL || r.INTERVAL === '1', only = (keys) => Object.keys(r).every((k) => ['FREQ', 'INTERVAL', 'WKST', 'UNTIL', 'COUNT'].concat(keys).includes(k));
             const freq = (r.FREQ || '').toLowerCase();
             if (simple && r.FREQ === 'WEEKLY' && r.BYDAY === 'MO,TU,WE,TH,FR' && only(['BYDAY']) && !r.COUNT) e.repeat = 'weekday';
-            else if (simple && only([]) && RULES[freq] && !(r.COUNT && +e.date.slice(8) > 28)) e.repeat = freq;
+            else if (simple && only([]) && RULES[freq] && !(freq === 'monthly' && +e.date.slice(8) > 28) && !(freq === 'yearly' && e.date.slice(5) === '02-29')) e.repeat = freq;
             else if (App.rrule.parse(ev.rule)) { e.repeat = 'rule'; e.rule = ev.rule.toUpperCase(); }
             else skipped++;
             if (e.repeat && e.repeat !== 'rule' && r.UNTIL) e.until = when(r.UNTIL).date;
@@ -101,15 +115,23 @@
           }
           if (ev.remind !== undefined) e.remind = ev.remind;
           out.push(e);
+          (ev.rdate || []).filter((d) => d !== e.date).forEach((d) => { // 추가 날짜는 한 번짜리 일정으로
+            const x = Object.assign({}, e, { id: App.uid() + d, date: d }); delete x.repeat; delete x.rule; delete x.until; delete x.ex;
+            if (e.end) x.end = addDays(d, diff(e.date, e.end));
+            out.push(x);
+          });
           if (ev.uid && ev.rid) overrides.push([ev.uid, ev.rid]); else if (ev.uid) byUid.set(ev.uid, e);
         }
         ev = null;
       } else if (ev) {
-        const i = line.indexOf(':'); if (i < 0) return;
+        const head = /^(?:"[^"]*"|[^":])*/.exec(line)[0], i = head.length; if (line[i] !== ':') return;
         const key = line.slice(0, i).split(';')[0].toUpperCase(), v = line.slice(i + 1);
-        if (alarm) { const m = /^-P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(v); if (key === 'TRIGGER' && m) ev.remind = (+m[1] || 0) * 1440 + (+m[2] || 0) * 60 + (+m[3] || 0); return; }
-        const tz = (/;TZID="?([^";:]+)/i.exec(line.slice(0, i)) || [])[1];
+        if (alarm) { const m = /^-P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(v); if (key === 'TRIGGER' && m) ev.remind = (+m[1] || 0) * 10080 + (+m[2] || 0) * 1440 + (+m[3] || 0) * 60 + (+m[4] || 0); return; }
+        const tzm = /;TZID=(?:"([^"]*)"|([^;:]*))/i.exec(head), tz = tzm && (tzm[1] || tzm[2]);
         if (key === 'DTSTART') ev.start = zoned(v, tz); else if (key === 'DTEND') ev.end = zoned(v, tz);
+        else if (key === 'STATUS') ev.cancel = v.trim().toUpperCase() === 'CANCELLED';
+        else if (key === 'DURATION') ev.duration = v;
+        else if (key === 'RDATE') ev.rdate = (ev.rdate || []).concat(v.split(',').map((x) => (when(x) || {}).date).filter(Boolean));
         else if (key === 'UID') ev.uid = v; else if (key === 'RECURRENCE-ID') ev.rid = (when(v) || {}).date;
         else if (key === 'SUMMARY') ev.title = unesc(v); else if (key === 'LOCATION') ev.loc = unesc(v); else if (key === 'DESCRIPTION') ev.note = unesc(v);
         else if (key === 'RRULE') ev.rule = v; else if (key === 'EXDATE') ev.ex = (ev.ex || []).concat(v.split(',').map((x) => (when(x) || {}).date).filter(Boolean));
@@ -150,7 +172,7 @@
       <div class="row"><label>시작<input type="date" name="date" required></label><label class="tm">시간<input type="time" name="time"></label></div>
       <div class="row"><label>종료<input type="date" name="end"></label><label class="tm">시간<input type="time" name="endTime"></label></div>
       <div class="row"><label>반복<select name="repeat">${opts(ev.rule ? Object.assign({}, RULES, { rule: '사용자 지정 (가져온 규칙)' }) : RULES, ev.repeat)}</select></label><label>반복 종료<input type="date" name="until"></label></div>
-      <div class="row"><label>알림<select name="remind">${opts({ '': '없음', 0: '시작 시각', 5: '5분 전', 10: '10분 전', 30: '30분 전', 60: '1시간 전', 1440: '1일 전' }, ev.remind)}</select></label><label>색상<select name="color">${COLORS.map(([c, n]) => `<option value="${c}" ${ev.color === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+      <div class="row"><label>알림<select name="remind">${opts(Object.assign({ '': '없음', 0: '시작 시각', 5: '5분 전', 10: '10분 전', 30: '30분 전', 60: '1시간 전', 1440: '1일 전' }, ev.remind > 0 && ![5, 10, 30, 60, 1440].includes(ev.remind) ? { [ev.remind]: ev.remind % 10080 === 0 ? `${ev.remind / 10080}주 전` : `${ev.remind}분 전` } : {}), ev.remind)}</select></label><label>색상<select name="color">${COLORS.map(([c, n]) => `<option value="${c}" ${ev.color === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <input name="loc" placeholder="장소"><textarea name="note" rows="3" placeholder="설명"></textarea>
       <div class="dlg-actions">${isNew ? '' : `<button type="button" class="btn danger" data-x="del">${ev.repeat ? '반복 전체 삭제' : '삭제'}</button>${ev.repeat ? '<button type="button" class="btn" data-x="one">이 날짜만 삭제</button>' : ''}<span class="grow"></span>`}<button type="button" class="btn" data-x="cancel">취소</button><button class="btn primary">저장</button></div></form>`,
       (k, cl) => { if (k.key === 'Escape') { k.stopPropagation(); cl(); } });
@@ -307,7 +329,7 @@
           const sec = document.createElement('section'); sec.innerHTML = `<h4>${toDate(d).getMonth() + 1}월 ${toDate(d).getDate()}일 (${DOW[toDate(d).getDay()]})</h4>`;
           occ.filter((o) => (o.start < selected ? selected : o.start) === d).forEach((o) => {
             const r = document.createElement('button'); r.className = 'ag-row';
-            r.innerHTML = `<span class="dot" style="background:${o.e.color}"></span><span class="ag-t">${o.e.time ? o.e.time + (o.e.endTime ? '–' + o.e.endTime : '') : '종일'}</span><span>${App.esc(o.e.title)}${o.end > o.start ? ` <small>(~${o.end.slice(5)})</small>` : ''}${o.e.loc ? ` <small>${App.esc(o.e.loc)}</small>` : ''}</span>`;
+            r.innerHTML = `<span class="dot" style="background:${App.esc(o.e.color)}"></span><span class="ag-t">${o.e.time ? o.e.time + (o.e.endTime ? '–' + o.e.endTime : '') : '종일'}</span><span>${App.esc(o.e.title)}${o.end > o.start ? ` <small>(~${o.end.slice(5)})</small>` : ''}${o.e.loc ? ` <small>${App.esc(o.e.loc)}</small>` : ''}</span>`;
             r.onclick = () => edit(o.e, o.start); sec.appendChild(r);
           });
           tasks.filter((t) => t.due === d).forEach((t) => sec.insertAdjacentHTML('beforeend', `<div class="ag-row"><span class="dot"></span><span class="ag-t">할 일</span><span>${App.esc(t.text)}</span></div>`));
@@ -337,7 +359,7 @@
         dayList.innerHTML = occ.length + tk.length ? '' : '<li class="empty">등록된 일정이 없습니다.</li>';
         occ.forEach((o) => {
           const li = document.createElement('li');
-          li.innerHTML = `<span class="dot" style="background:${o.e.color}"></span><span class="grow ev-open">${o.e.time ? `<b>${o.e.time}</b> ` : ''}${App.esc(o.e.title)}${o.e.repeat ? ' ↻' : ''}</span><button class="lp-del" title="${o.e.repeat ? '이 날짜의 일정 삭제' : '삭제'}">${App.icon('x', 15)}</button>`;
+          li.innerHTML = `<span class="dot" style="background:${App.esc(o.e.color)}"></span><span class="grow ev-open">${o.e.time ? `<b>${o.e.time}</b> ` : ''}${App.esc(o.e.title)}${o.e.repeat ? ' ↻' : ''}</span><button class="lp-del" title="${o.e.repeat ? '이 날짜의 일정 삭제' : '삭제'}">${App.icon('x', 15)}</button>`;
           li.querySelector('.ev-open').onclick = () => edit(o.e, o.start);
           li.querySelector('button').onclick = () => { if (o.e.repeat) (o.e.ex = o.e.ex || []).push(o.start); else events = events.filter((x) => x !== o.e); persist(); render(); };
           dayList.appendChild(li);
@@ -361,7 +383,8 @@
         else if (b.dataset.a === 'imp') {
           const f = await App.pickFile('.ics,text/calendar'); if (!f) return;
           const r = fromIcs(f.text); if (!r.events.length) return App.toast('가져올 일정이 없습니다.');
-          const have = new Set(events.map((x) => [x.title, x.date, x.time].join('|'))), add = r.events.filter((x) => !have.has([x.title, x.date, x.time].join('|')));
+          const sig = (x) => [x.title, x.date, x.time, x.end || '', x.endTime || '', x.loc || '', x.note || '', x.repeat || '', x.rule || ''].join('|'); // 모두 같을 때만 중복
+          const have = new Set(events.map(sig)), add = r.events.filter((x) => !have.has(sig(x)));
           events.push(...add); persist();
           App.toast(`일정 ${add.length}개를 가져왔습니다.` + (r.skipped ? ` 지원하지 않는 반복 규칙 ${r.skipped}개는 첫 일정만 가져왔습니다.` : ''));
         }

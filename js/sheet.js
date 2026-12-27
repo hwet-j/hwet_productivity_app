@@ -12,6 +12,12 @@
   }
   /* 날짜: 1899-12-30 기준 일련번호 */
   const D0 = Date.UTC(1899, 11, 30);
+  // 00123, 전화번호, 19자리 번호처럼 숫자로 바꾸면 원문이 깨지는 값은 문자로 취급
+  const isNumText = (raw) => {
+    const s = String(raw).trim();
+    if (s === '' || isNaN(Number(s)) || /^[+-]?0[0-9xob]/i.test(s)) return false;
+    return s.replace(/e.*$/i, '').replace(/\D/g, '').replace(/^0+/, '').length <= 15 || s.includes('.');
+  };
   const serial = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - D0) / 864e5);
   const dateOf = (n) => new Date(D0 + Math.floor(n) * 864e5);
 
@@ -310,11 +316,12 @@
       if (stack.has(ref)) return '#CYCLE!';
       const raw = cells[ref]; let v;
       if (raw == null || raw === '') v = '';
+      else if (typeof raw === 'string' && raw[0] === "'") v = raw.slice(1); // Excel 방식의 문자 표시
       else if (typeof raw === 'string' && raw[0] === '=') {
         stack.add(ref);
         try { v = sc(getCompiled(raw.slice(1))(ctx)); } catch (e) { v = typeof e === 'string' ? e : '#ERR!'; }
         stack.delete(ref);
-      } else if (String(raw).trim() !== '' && !isNaN(Number(raw)) && !(fmts && fmts[ref] && fmts[ref].nf === 'text')) v = Number(raw);
+      } else if (isNumText(raw) && !(fmts && fmts[ref] && fmts[ref].nf === 'text')) v = Number(raw);
       else v = raw;
       memo.set(ref, v); return v;
     }
@@ -345,6 +352,12 @@
       case 'currency': return (v < 0 ? '-' : '') + '₩' + loc(Math.abs(v), dec ?? 0);
       case 'percent': return loc(v * 100, dec ?? 0) + '%';
       case 'date': { const d = dateOf(v); return `${d.getUTCFullYear()}-${App.pad(d.getUTCMonth() + 1)}-${App.pad(d.getUTCDate())}`; }
+      case 'time': case 'datetime': {
+        const sec = Math.round(v * 86400), day = Math.floor(sec / 86400), rest = sec - day * 86400;
+        const hh = f.el ? Math.floor(sec / 3600) : Math.floor(rest / 3600), tail = `:${App.pad(Math.floor(rest / 60) % 60)}${f.sec ? ':' + App.pad(rest % 60) : ''}`;
+        if (nf === 'time') return (f.el ? String(hh) : App.pad(hh)) + tail;
+        const d = dateOf(day); return `${d.getUTCFullYear()}-${App.pad(d.getUTCMonth() + 1)}-${App.pad(d.getUTCDate())} ${App.pad(hh)}${tail}`;
+      }
       default: return dec != null ? v.toFixed(dec) : String(+v.toPrecision(12));
     }
   }
@@ -410,7 +423,7 @@
   /* ---------- UI ---------- */
   const col = App.collection('sheets', () => ({ title: '제목 없는 시트', cells: {}, fmt: {}, colw: {}, images: [], cols: 26, rows: 100 }));
   App.regType({ key: 'sheets', view: 'sheet', icon: 'sheet', label: '시트', col });
-  const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['text', '텍스트']];
+  const NF = [['general', '일반'], ['number', '숫자 (1,234.50)'], ['currency', '통화 (₩)'], ['percent', '백분율 (%)'], ['date', '날짜'], ['time', '시간'], ['datetime', '날짜+시간'], ['text', '텍스트']];
 
   App.sheetLib = { refOf, colName, parseRef, display, shiftFormula, mapRefs, MAXR, MAXC };
   App.sheetExt = []; // 확장 기능(sheet-x.js)이 등록
@@ -459,7 +472,7 @@
 
           /* --- 그리드 생성 --- */
           function buildGrid() {
-            const cw = (c) => d.colw[c] || 100;
+            const hc = (d.hidden && d.hidden.c) || [], cw = (c) => (hc.includes(c) ? 3 : d.colw[c] || 100);
             let w = 44, h = '<table class="grid"><colgroup><col style="width:44px">';
             for (let c = 0; c < d.cols; c++) { w += cw(c); h += `<col style="width:${cw(c)}px">`; }
             h += '</colgroup><thead><tr><th class="corner" data-all="1"></th>';
@@ -478,7 +491,8 @@
           }
           function paint(ref, p) {
             const t = td(p.c, p.r), f = d.fmt[ref] || {}, v = eng.val(ref), s = display(v, f);
-            t.textContent = s;
+            if (t._text !== s || t.textContent !== s) t.textContent = s; // 바뀐 셀만 다시 써야 큰 시트가 느려지지 않음
+            t._text = s;
             let st = '';
             H.paint.forEach((fn) => { st += fn(ref, p, v, f) || ''; });
             if (f.b) st += 'font-weight:700;'; if (f.i) st += 'font-style:italic;'; if (f.u) st += 'text-decoration:underline;';
@@ -488,8 +502,9 @@
             if (sh.length) st += 'box-shadow:' + sh.join(',') + ';';
             if (f.wrap) st += 'white-space:normal;overflow-wrap:anywhere;text-overflow:clip;';
             H.paint2.forEach((fn) => { st += fn(ref, p, v, f) || ''; });
-            t.style.cssText = st;
-            t.className = (typeof v === 'number' ? 'num' : '') + (typeof v === 'string' && isErr(v) ? ' err' : '');
+            if (t._css !== st) { t.style.cssText = st; t._css = st; t._fzbg = false; }
+            const cls = (typeof v === 'number' ? 'num' : '') + (typeof v === 'string' && isErr(v) ? ' err' : '') + (t.classList.contains('sel') ? ' sel' : '') + (t.classList.contains('active') ? ' active' : '');
+            if (t.className !== cls) t.className = cls;
             H.post.forEach((fn) => fn(t, p.c, p.r, v));
             if (s !== '' || Object.keys(f).length) shown.add(ref);
           }
@@ -531,17 +546,17 @@
           const editText = (ref) => {
             const raw = d.cells[ref], f = d.fmt[ref] || {};
             if (raw == null) return '';
-            if (typeof raw === 'string' && raw[0] !== '=' && raw.trim() !== '' && !isNaN(Number(raw))) {
-              if (f.nf === 'date') return display(Number(raw), f);
+            if (typeof raw === 'string' && raw[0] !== '=' && isNumText(raw)) {
+              if (f.nf === 'date' || f.nf === 'time' || f.nf === 'datetime') return display(Number(raw), f);
               if (f.nf === 'percent') return +(Number(raw) * 100).toPrecision(12) + '%';
             }
             return raw;
           };
 
           /* --- 변경 / 실행 취소 --- */
-          const snap = () => JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze, pivot: d.pivot || null, pages: d.pages.length > 1 ? d.pages : undefined });
+          const snap = () => ({ s: JSON.stringify({ cells: d.cells, fmt: d.fmt, colw: d.colw, cols: d.cols, rows: d.rows, tables: d.tables, merges: d.merges, cf: d.cf, valid: d.valid, charts: d.charts, freeze: d.freeze, hidden: d.hidden || null, pivot: d.pivot || null, pages: d.pages.length > 1 ? d.pages : undefined }), images: d.images.map((i) => ({ ...i })) });
           function mutate(fn) { undo.push(snap()); if (undo.length > 60) undo.shift(); redo = []; fn(); col.touch(d); recalc(); }
-          function restore(s) { const o = JSON.parse(s); if (!o.pages) delete o.pages; Object.assign(d, o); buildGrid(); col.touch(d); recalc(); }
+          function restore(x) { const o = JSON.parse(x.s); if (!o.pages) delete o.pages; Object.assign(d, o); d.images = x.images.map((i) => ({ ...i })); selImg = null; buildGrid(); col.touch(d); recalc(); renderImages(); }
           const doUndo = () => { if (undo.length) { redo.push(snap()); restore(undo.pop()); } };
           const doRedo = () => { if (redo.length) { undo.push(snap()); restore(redo.pop()); } };
 
@@ -728,7 +743,7 @@
           wrap.addEventListener('keydown', (e) => {
             if (editing) return;
             const k = e.key, ext = e.shiftKey, mod = e.ctrlKey || e.metaKey;
-            if (selImg && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); d.images = d.images.filter((i) => i !== selImg); selImg = null; col.touch(d); renderImages(); return; }
+            if (selImg && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); mutate(() => { d.images = d.images.filter((i) => i !== selImg); selImg = null; }); renderImages(); return; }
             if (mod) {
               const lk = k.toLowerCase();
               if (lk === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
@@ -780,7 +795,9 @@
                   if (clip.fmts[i][j]) d.fmt[ref] = { ...clip.fmts[i][j] }; else delete d.fmt[ref];
                 }));
               } else {
-                text.replace(/\r/g, '').replace(/\n$/, '').split('\n').forEach((line, i) => line.split('\t').forEach((v, j) => { const c = a.c + j, r = a.r + i; if (c < MAXC && r < MAXR) { grow(c, r); setEntry(refOf(c, r), v); } }));
+                const lines = text.replace(/\r/g, '').replace(/\n$/, '').split('\n');
+                if (a.r + lines.length > MAXR || lines.some((l) => a.c + l.split('\t').length > MAXC)) App.toast(`시트 한도(${MAXR.toLocaleString()}행 ${MAXC}열)를 넘는 부분은 붙여넣지 않았습니다.`);
+                lines.forEach((line, i) => line.split('\t').forEach((v, j) => { const c = a.c + j, r = a.r + i; if (c < MAXC && r < MAXR) { grow(c, r); setEntry(refOf(c, r), v); } }));
               }
             });
           });
@@ -872,13 +889,13 @@
               el.onmousedown = (e) => {
                 e.stopPropagation(); selectImg(im); wrap.focus({ preventScroll: true });
                 const x0 = e.clientX, y0 = e.clientY, ox = im.x, oy = im.y, ow = im.w, oh = im.h, resize = e.target.classList.contains('ih'), ratio = ow / oh;
-                e.preventDefault();
+                e.preventDefault(); const before = snap();
                 const mv = (ev) => {
                   if (resize) { im.w = Math.max(30, ow + ev.clientX - x0); im.h = im.w / ratio; }
                   else { im.x = Math.max(0, ox + ev.clientX - x0); im.y = Math.max(0, oy + ev.clientY - y0); }
                   el.style.cssText = `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px`;
                 };
-                const end = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', end); col.touch(d); };
+                const end = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', end); if (im.x !== ox || im.y !== oy || im.w !== ow) { before.images = before.images.map((i) => (i.id === im.id ? { ...i, x: ox, y: oy, w: ow, h: oh } : i)); undo.push(before); redo = []; } col.touch(d); };
                 document.addEventListener('mousemove', mv); document.addEventListener('mouseup', end);
               };
               imgLayer.appendChild(el);
@@ -887,7 +904,7 @@
           function addImage({ src, w, h }) {
             const k = Math.min(1, 360 / w), t = td(a.c, a.r);
             const im = { id: App.uid(), src, x: t.offsetLeft, y: t.offsetTop, w: Math.round(w * k), h: Math.round(h * k) };
-            d.images.push(im); selImg = im; col.touch(d); renderImages(); wrap.focus({ preventScroll: true });
+            mutate(() => d.images.push(im)); selImg = im; renderImages(); wrap.focus({ preventScroll: true });
           }
 
           /* --- 도구 모음 --- */
@@ -1007,12 +1024,14 @@
             let text = new TextDecoder('utf-8').decode(bin.buf);
             if (text.includes('\ufffd')) { try { text = new TextDecoder('euc-kr').decode(bin.buf); } catch (e) { /* utf-8 유지 */ } } // 한글 Excel의 CP949 CSV
             const f = { text };
-            if (!(await App.confirm('현재 시트 내용이 가져온 CSV로 대체됩니다.\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.', { title: 'CSV 가져오기', ok: '가져오기' }))) return;
+            const parsed = parseCSV(f.text.replace(/^\uFEFF/, '')), wide = parsed.reduce((n, r) => Math.max(n, r.length), 0);
+            const cut = parsed.length > MAXR || wide > MAXC ? `\n\n⚠ 파일은 ${parsed.length.toLocaleString()}행 ${wide}열입니다. 시트 한도(${MAXR.toLocaleString()}행 ${MAXC}열)를 넘는 부분은 잘립니다.` : '';
+            if (!(await App.confirm('현재 시트 내용이 가져온 CSV로 대체됩니다.\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.' + cut, { title: 'CSV 가져오기', ok: '가져오기' }))) return;
             mutate(() => {
               d.cells = {}; d.fmt = {}; d.tables = []; d.merges = []; d.cf = []; d.valid = []; d.charts = []; d.freeze = { r: 0, c: 0 };
-              const rows = parseCSV(f.text.replace(/^﻿/, '')).slice(0, MAXR);
+              const rows = parsed.slice(0, MAXR);
               rows.forEach((row, r) => row.slice(0, MAXC).forEach((v, c) => setEntry(refOf(c, r), v)));
-              d.rows = Math.max(100, Math.min(MAXR, rows.length + 20)); d.cols = Math.max(26, Math.min(MAXC, Math.max(0, ...rows.map((r) => r.length)) + 4));
+              d.rows = Math.max(100, Math.min(MAXR, rows.length + 20)); d.cols = Math.max(26, Math.min(MAXC, wide + 4));
               buildGrid();
             });
           };
@@ -1021,6 +1040,7 @@
             get eng() { return eng; }, get a() { return a; }, get b() { return b; }, set sel(v) { a = v.a; b = v.b; updateSel(); }, get editing() { return editing; }, get single() { return a.c === b.c && a.r === b.r; }, pointingOK: () => canPoint(), get editPageId() { return originPage(); },
             clearUndo() { undo = []; redo = []; }, resetView() { undo = []; redo = []; selImg = null; a = { c: 0, r: 0 }; b = { c: 0, r: 0 }; buildGrid(); recalc(); renderImages(); select(0, 0); }, get colEls() { return colEls; }, updateSel,
           };
+          App.commitEditing = () => { if (editing) endEdit(true); else if (document.activeElement === fx) fxCommit(); };
           App.sheetExt.forEach((fn) => fn(ctx));
           buildGrid(); recalc(); renderImages(); select(0, 0); wrap.focus({ preventScroll: true });
         },
