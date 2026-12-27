@@ -31,6 +31,7 @@
         if (j >= s.length) throw '#ERR!';
         t.push({ t: 'str', v: str }); i = j + 1; continue;
       }
+      if ((m = /^\$?[A-Za-z]{1,2}:\$?[A-Za-z]{1,2}(?![A-Za-z0-9_$(!])/.exec(rest))) { t.push({ t: 'cols', v: m[0].toUpperCase().replace(/\$/g, '').split(':') }); i += m[0].length; continue; }
       if ((m = /^\$?[A-Za-z]{1,2}\$?\d+(?![A-Za-z0-9_(])/.exec(rest))) { t.push({ t: 'ref', v: m[0].toUpperCase() }); i += m[0].length; continue; }
       if ((m = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest))) { t.push({ t: 'id', v: m[0].toUpperCase() }); i += m[0].length; continue; }
       const two = s.substr(i, 2);
@@ -141,7 +142,7 @@
       const arr = flat([a[1]]), t = sc(a[0]), mt = a[2] === undefined ? 1 : num(a[2]);
       const eq = (v) => (typeof v === 'string' && typeof t === 'string' ? v.toLowerCase() === t.toLowerCase() : v === t);
       if (mt === 0) { const i = arr.findIndex(eq); if (i < 0) throw '#N/A'; return i + 1; }
-      let best = -1; arr.forEach((v, i) => { if (typeof v === typeof t && (mt > 0 ? v <= t : v >= t)) best = i; });
+      let best = -1; arr.forEach((v, i) => { if (v !== '' && typeof v === typeof t && (mt > 0 ? v <= t : v >= t)) best = i; });
       if (best < 0) throw '#N/A'; return best + 1;
     },
     INDEX: (a) => { const arr = a[0], w = arr.w || arr.length, r = num(a[1]), c = a[2] === undefined ? (arr.h === 1 ? 0 : 1) : num(a[2]); const rr = arr.h === 1 && a[2] === undefined ? 1 : r, cc = arr.h === 1 && a[2] === undefined ? r : c; if (rr < 1 || cc < 1 || cc > w || rr > (arr.h || 1)) throw '#REF!'; return arr[(rr - 1) * w + cc - 1]; },
@@ -149,14 +150,14 @@
       need(a, 3); const t = sc(a[0]), arr = a[1], w = arr.w || 1, h = arr.h || arr.length, col = num(a[2]), exact = a[3] !== undefined && !truthy(a[3]);
       if (col < 1 || col > w) throw '#REF!';
       let row = -1;
-      for (let r = 0; r < h; r++) { const v = arr[r * w]; if (typeof v === 'string' && typeof t === 'string' ? v.toLowerCase() === t.toLowerCase() : v === t) { row = r; break; } if (!exact && typeof v === typeof t && v <= t) row = r; }
+      for (let r = 0; r < h; r++) { const v = arr[r * w]; if (typeof v === 'string' && typeof t === 'string' ? v.toLowerCase() === t.toLowerCase() : v === t) { row = r; break; } if (!exact && v !== '' && typeof v === typeof t && v <= t) row = r; }
       if (row < 0) throw '#N/A'; return arr[row * w + col - 1];
     },
     HLOOKUP: (a) => {
       need(a, 3); const t = sc(a[0]), arr = a[1], w = arr.w || arr.length, row = num(a[2]), exact = a[3] !== undefined && !truthy(a[3]);
       if (row < 1 || row > (arr.h || 1)) throw '#REF!';
       let cc = -1;
-      for (let c = 0; c < w; c++) { const v = arr[c]; if (v === t || (typeof v === 'string' && typeof t === 'string' && v.toLowerCase() === t.toLowerCase())) { cc = c; break; } if (!exact && typeof v === typeof t && v <= t) cc = c; }
+      for (let c = 0; c < w; c++) { const v = arr[c]; if (v === t || (typeof v === 'string' && typeof t === 'string' && v.toLowerCase() === t.toLowerCase())) { cc = c; break; } if (!exact && v !== '' && typeof v === typeof t && v <= t) cc = c; }
       if (cc < 0) throw '#N/A'; return arr[(row - 1) * w + cc];
     },
   };
@@ -235,10 +236,12 @@
       if (t.t === 'err') throw t.v;
       if (t.t === 'num' || t.t === 'str') return () => t.v;
       if (t.t === 'sheet') {
-        const a = tk[p++]; if (!a || a.t !== 'ref') throw '#ERR!';
+        const a = tk[p++]; if (a && a.t === 'cols') return (c) => c.cols(a.v[0], a.v[1], t.v);
+        if (!a || a.t !== 'ref') throw '#ERR!';
         if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(a.v, e.v, t.v); }
         return (c) => c.cell(a.v, t.v);
       }
+      if (t.t === 'cols') return (c) => c.cols(t.v[0], t.v[1]);
       if (t.t === 'ref') {
         if (isOp(':')) { tk[p++]; const e = tk[p++]; if (!e || e.t !== 'ref') throw '#ERR!'; return (c) => c.range(t.v, e.v); }
         return (c) => c.cell(t.v);
@@ -274,7 +277,9 @@
   };
   const isErr = (v) => typeof v === 'string' && /^#[A-Z0\/!?]+$/.test(v);
 
-  function engine(cells, fmts, other) {
+  const lastRow = (cells) => Object.keys(cells || {}).reduce((n, k) => (cells[k] === '' ? n : Math.max(n, +k.replace(/^\D+/, '') || 0)), 1);
+  function engine(cells, fmts, other, usedRows) { // usedRows: 열 전체 참조(A:A)가 훑는 행 수 (모든 시트 공통이라 범위 길이가 같음)
+    let rowsUsed = null;
     const memo = new Map(), stack = new Set();
     const ctx = {
       cell(ref, sheet) {
@@ -288,6 +293,10 @@
         const out = [], c1 = Math.min(A.c, B.c), c2 = Math.max(A.c, B.c), r1 = Math.min(A.r, B.r), r2 = Math.max(A.r, B.r);
         for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push(ctx.cell(refOf(c, r), sheet));
         out.w = c2 - c1 + 1; out.h = r2 - r1 + 1; return out;
+      },
+      cols(a, b, sheet) {
+        rowsUsed = rowsUsed || (usedRows ? usedRows() : lastRow(cells));
+        return ctx.range(a + '1', b + rowsUsed, sheet);
       },
     };
     function val(ref) {
@@ -309,10 +318,12 @@
   }
   /* 통합 문서: 시트(탭)별 엔진을 묶어 `시트이름!A1` 참조를 계산 */
   function makeBook(d) {
+    let max = 0;
+    const usedRows = () => max || (max = Math.max(...d.pages.map((p) => lastRow(p.id === d.active ? d.cells : p.cells))));
     const engs = new Map(), find = (n) => d.pages.find((p) => p.name.toLowerCase() === String(n).toLowerCase());
     const get = (pg) => {
       let e = engs.get(pg.id);
-      if (!e) { const src = pg.id === d.active ? d : pg; e = engine(src.cells || {}, src.fmt || {}, (n) => { const q = find(n); return q ? get(q) : null; }); engs.set(pg.id, e); }
+      if (!e) { const src = pg.id === d.active ? d : pg; e = engine(src.cells || {}, src.fmt || {}, (n) => { const q = find(n); return q ? get(q) : null; }, usedRows); engs.set(pg.id, e); }
       return e;
     };
     const root = get(d.pages.find((p) => p.id === d.active));
@@ -341,8 +352,23 @@
   // fn(c, r, 절대열, 절대행, 시트이름|null) → {c,r[,sn]} | null(=#REF!) | false(변경 없음)
   function mapRefs(src, fn) {
     const re = new RegExp(`(?<![A-Za-z0-9_$.'])(${SHEET_PFX})?(\\$?)([A-Za-z]{1,2})(\\$?)(\\d+)(?![A-Za-z0-9_(])`, 'g');
+    const colRe = new RegExp(`(?<![A-Za-z0-9_$.'])(${SHEET_PFX})?(\\$?)([A-Za-z]{1,2}):(\\$?)([A-Za-z]{1,2})(?![A-Za-z0-9_$(!])`, 'g');
+    // 열 전체 참조(A:C): fn에는 행 -1을 넘겨 행 삽입·삭제·채우기의 영향을 받지 않게 함
+    const mapCols = (m, pfx, d1, c1, d2, c2) => {
+      let sn = null; if (pfx) { sn = pfx.slice(0, -1); if (sn[0] === "'") sn = sn.slice(1, -1).replace(/''/g, "'"); }
+      const i1 = colIdx(c1.toUpperCase()), i2 = colIdx(c2.toUpperCase()), call = (i, dl) => fn(i, -1, !!dl, true, sn);
+      let a = call(i1, d1), b = call(i2, d2);
+      if (a === false && b === false) return m;
+      a = a === false ? { c: i1 } : a; b = b === false ? { c: i2 } : b;
+      if (!a && b && i1 < i2) { const x = call(i1 + 1, d1); a = x === false ? { c: i1 + 1 } : x; } // 끝쪽 열을 지우면 범위를 줄임
+      if (!b && a && i1 < i2) { const x = call(i2 - 1, d2); b = x === false ? { c: i2 - 1 } : x; }
+      if (!a || !b) return '#REF!';
+      const head = a.sn === undefined ? pfx || '' : a.sn ? quoteSheet(a.sn) + '!' : '';
+      return head + d1 + colName(a.c) + ':' + d2 + colName(b.c);
+    };
     return src.split(/("[^"]*")/).map((part, i) => {
       if (i % 2) return part;
+      part = part.replace(colRe, mapCols);
       let prevEnd = -1, prevSn = null;
       return part.replace(re, (m, pfx, ca, cl, ra, rw, off) => {
         let sn = null, inherited = false;
@@ -358,7 +384,7 @@
     }).join('');
   }
   const shiftFormula = (raw, dc, dr) => (typeof raw === 'string' && raw[0] === '='
-    ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar) => { const nc = ac ? c : c + dc, nr = ar ? r : r + dr; return nc < 0 || nr < 0 || nc >= MAXC || nr >= MAXR ? null : { c: nc, r: nr }; })
+    ? '=' + mapRefs(raw.slice(1), (c, r, ac, ar) => { const nc = ac ? c : c + dc, nr = ar ? r : r + dr; return nc < 0 || (nr < 0 && r >= 0) || nc >= MAXC || nr >= MAXR ? null : { c: nc, r: nr }; })
     : raw);
 
   /* CSV */
@@ -542,7 +568,7 @@
           }
 
           /* --- 수식 입력 중 셀 클릭으로 참조 넣기 (다른 시트 탭 포함) --- */
-          let editPage = null, fxPage = null, pt = null, ptDrag = null, ptEls = [];
+          let editPage = null, fxPage = null, pt = null, ptDrag = null, ptCol = null, ptEls = [];
           const pgName = (id) => (d.pages.find((x) => x.id === id) || {}).name || '';
           const inputNow = () => (editing ? editor : fxRefT ? fx : null);
           const originPage = () => (editing ? editPage : fxRefT ? fxPage : null);
@@ -558,7 +584,7 @@
           }
           function insertRef(g) {
             const el = inputNow(); if (!el) return;
-            const txt = (d.active !== originPage() ? quoteSheet(pgName(d.active)) + '!' : '') + (g.c1 === g.c2 && g.r1 === g.r2 ? refOf(g.c1, g.r1) : refOf(g.c1, g.r1) + ':' + refOf(g.c2, g.r2));
+            const txt = (d.active !== originPage() ? quoteSheet(pgName(d.active)) + '!' : '') + (g.cols ? colName(g.c1) + ':' + colName(g.c2) : g.c1 === g.c2 && g.r1 === g.r2 ? refOf(g.c1, g.r1) : refOf(g.c1, g.r1) + ':' + refOf(g.c2, g.r2));
             const replace = pt && el.selectionStart === pt.end && el.selectionEnd === pt.end;
             const s0 = replace ? pt.start : el.selectionStart, e0 = replace ? pt.end : el.selectionEnd;
             el.value = el.value.slice(0, s0) + txt + el.value.slice(e0);
@@ -648,6 +674,8 @@
             if (pcell && !e.target.closest('.fbtn') && canPoint()) { // 수식 입력 중: 클릭한 셀(드래그하면 범위)을 참조로 삽입
               e.preventDefault(); const q = { c: +pcell.dataset.c, r: +pcell.dataset.r }; ptDrag = q; insertRef(norm(q, q)); return;
             }
+            const head = e.button === 0 && !e.target.classList.contains('rz') && e.target.closest('th[data-col]');
+            if (head && canPoint()) { e.preventDefault(); ptCol = +head.dataset.col; insertRef(colsRange(ptCol, ptCol)); return; } // 열 머리글: A:A 참조
             if (editing) endEdit(true); // 선택을 바꾸기 전에 먼저 편집 내용을 확정
             selectImg(null);
             if (e.target.classList.contains('rz')) return startResize(e);
@@ -657,8 +685,10 @@
             else if (t.dataset.row != null) { const r = +t.dataset.row; a = { c: 0, r }; b = { c: d.cols - 1, r }; updateSel(); wrap.focus(); }
             else if (t.dataset.all) { a = { c: 0, r: 0 }; b = { c: d.cols - 1, r: d.rows - 1 }; updateSel(); wrap.focus(); }
           });
+          const colsRange = (x, y) => ({ cols: true, c1: Math.min(x, y), c2: Math.max(x, y), r1: 0, r2: d.rows - 1 });
+          host.addEventListener('mouseover', (e) => { const h = ptCol !== null && e.target.closest('th[data-col]'); if (h) insertRef(colsRange(ptCol, +h.dataset.col)); });
           host.addEventListener('mouseover', (e) => { const t = e.target.closest('td'); if (ptDrag && t) insertRef(norm(ptDrag, { c: +t.dataset.c, r: +t.dataset.r })); else if (dragging && t) select(+t.dataset.c, +t.dataset.r, true); });
-          const up = () => { dragging = false; ptDrag = null; }; document.addEventListener('mouseup', up);
+          const up = () => { dragging = false; ptDrag = null; ptCol = null; }; document.addEventListener('mouseup', up);
           host.addEventListener('dblclick', (e) => { if (e.target.closest('td')) startEdit(); });
           function startResize(e) {
             e.preventDefault(); e.stopPropagation();
